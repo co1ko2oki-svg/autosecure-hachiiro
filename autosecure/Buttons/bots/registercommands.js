@@ -47,8 +47,15 @@ const commandsFiles = getLocalCmds(join(__dirname, "../../../autosecure/Commands
       const commands = commandsFiles
         .filter(cmd => cmd.name && cmd.description) 
         .map(cmd => {
-          const { name, description, options } = cmd;
-          const commandObj = { name, description };
+          const { name, description, options, dm_permission } = cmd;
+          const allowDm = dm_permission !== false;
+          const commandObj = {
+            name,
+            description,
+            dm_permission: allowDm,
+            contexts: allowDm ? [0, 1, 2] : [0],
+            integration_types: allowDm ? [0, 1] : [0]
+          };
           if (options?.length > 0) {
             commandObj.options = options;
           }

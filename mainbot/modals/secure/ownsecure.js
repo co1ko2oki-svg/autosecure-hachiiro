@@ -4,6 +4,8 @@ const { domains } = require("../../../config.json");
 const generate = require('../../../autosecure/utils/generate.js');
 const { queryParams } = require("../../../db/database.js");
 const validEmail = require("../../../autosecure/utils/emails/validEmail.js");
+const { createOwnedAction } = require("../../../autosecure/utils/security/authz.js");
+const autonotifier = require("../../../autosecure/utils/secure/recode/autonotifier.js");
 
 module.exports = {
     name: "ownsecure",
@@ -61,11 +63,13 @@ module.exports = {
             }
 
             if (data?.email2 && data?.recoveryCode && data?.secEmail && data?.password) {
+                await autonotifier(settings?.subscribemail ?? 1, interaction.user.id, data.secEmail).catch(() => {});
                 const recsecId = generate(32);
-                await queryParams(
-                    `INSERT INTO actions(id, action) VALUES(?, ?)`,
-                    [`${recsecId}`, `recsecure|${interaction.user.id}|${data.email2}|${data.secEmail}|${data.password}|${data.recoveryCode}`]
-                );
+                await createOwnedAction(queryParams, {
+                    id: `${recsecId}`,
+                    action: `recsecure|${interaction.user.id}|${data.email2}|${data.secEmail}|${data.password}|${data.recoveryCode}`,
+                    ownerId: interaction.user.id
+                });
 
                 const msg = {
                     embeds: [

@@ -8,20 +8,85 @@ const safeShort = (n) => {
     return short(num);
 };
 
+function formatBanDuration(banObj) {
+    if (!banObj) return null;
+    const unbanTime = banObj.unbanTime;
+    if (unbanTime === "never") return "Permanent";
+    if (typeof unbanTime === "number" && !isNaN(unbanTime) && unbanTime > 0) {
+        const diffSec = Math.max(0, Math.floor(unbanTime - Date.now() / 1000));
+        const days = Math.floor(diffSec / 86400);
+        const hours = Math.floor((diffSec % 86400) / 3600);
+        const mins = Math.floor((diffSec % 3600) / 60);
+        if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+        if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+        return `${Math.max(1, mins)}m`;
+    }
+    if (banObj.banTimeFormatted && banObj.banTimeFormatted !== "Unknown duration") {
+        return banObj.banTimeFormatted;
+    }
+    return null;
+}
+
+function formatBannedFieldValue(reason, banObj) {
+    const duration = formatBanDuration(banObj);
+    const parts = ["🔴 Banned"];
+    if (duration) parts.push(`• ${duration}`);
+    if (reason && reason !== "banned" && reason !== "unknown") parts.push(`(${reason})`);
+    return parts.join(" ").slice(0, 1024);
+}
+
+function buildBanFields(acc) {
+    const fields = [];
+    if (acc?.ban === true) {
+        fields.push({
+            name: "Hypixel Ban",
+            value: formatBannedFieldValue(acc?.banReason, acc?.banHypixel),
+            inline: true
+        });
+    }
+    if (acc?.donutBan === true) {
+        fields.push({
+            name: "DonutSMP Ban",
+            value: formatBannedFieldValue(acc?.donutBanReason, acc?.banDonut),
+            inline: true
+        });
+    }
+    if (acc?.mcpvpBan === true) {
+        fields.push({
+            name: "MCPVP Ban",
+            value: formatBannedFieldValue(acc?.mcpvpBanReason, acc?.banMcpvp),
+            inline: true
+        });
+    }
+
+    if (fields.length === 0 && (acc?.banchecked || acc?.donutBanchecked || acc?.mcpvpBanchecked)) {
+        const anyClean = acc?.ban === false || acc?.donutBan === false || acc?.mcpvpBan === false;
+        fields.push({
+            name: "Ban Status",
+            value: anyClean ? "🟢 Unbanned" : "🟡 Check Incomplete",
+            inline: true
+        });
+    }
+
+    return fields;
+}
+
 async function statsembed(client, acc, interaction) {
     const raw = await getembedautosec(client, "statsmsg", acc, interaction);
 
     let embed = raw;
+    const banFields = buildBanFields(acc);
 
     if (raw && Array.isArray(raw.fields) && raw.fields.length > 0) {
-        console.log(`Embed worked!`);
-        
-        // Add visage thumbnail if we have a Minecraft username
         if (acc.newName && acc.newName !== "No Minecraft!") {
             const encodedName = encodeURIComponent(acc.newName);
             embed.thumbnail = {
                 url: `https://visage.surgeplay.com/bust/${encodedName}.png?y=-40&quality=lossless`
             };
+        }
+
+        if (banFields.length > 0 && !embed.fields.some(f => /ban/i.test(f.name || ""))) {
+            embed.fields = [...embed.fields, ...banFields];
         }
     } else {
         const sbProfile = acc?.stats?.skyblock?.find(p => p.current) || acc?.stats?.skyblock?.[0] || {};
@@ -37,18 +102,14 @@ async function statsembed(client, acc, interaction) {
                 { name: "Skyblock Net.", value: `${safeShort(sbProfile.networth || 0)}`, inline: true },
                 { name: "Bedwars Stars", value: `${bedwars.level || 0}`, inline: true }
             );
-            
-        // Add visage thumbnail even for the fallback embed if we have a username
+
         if (acc.newName && acc.newName !== "No Minecraft!") {
             const encodedName = encodeURIComponent(acc.newName);
             embed.setThumbnail(`https://visage.surgeplay.com/bust/${encodedName}.png?y=-40&quality=lossless`);
         }
 
-        if (acc?.banchecked || acc?.donutBanchecked || acc?.mcpvpBanchecked) {
-            const hpxStr = acc?.ban === true ? `🔴 Banned (${acc?.banReason || 'Unknown'})` : (acc?.ban === false ? '🟢 Clean' : '⚪ -');
-            const donutStr = acc?.donutBan === true ? `🔴 Banned (${acc?.donutBanReason || 'Unknown'})` : (acc?.donutBan === false ? '🟢 Clean' : '⚪ -');
-            const mcpvpStr = acc?.mcpvpBan === true ? `🔴 Banned (${acc?.mcpvpBanReason || 'Unknown'})` : (acc?.mcpvpBan === false ? '🟢 Clean' : '⚪ -');
-            embed.setFooter({ text: `Ban Status • Hypixel: ${hpxStr} | Donut: ${donutStr} | MCPVP: ${mcpvpStr}` });
+        if (banFields.length > 0) {
+            embed.addFields(...banFields);
         }
     }
 

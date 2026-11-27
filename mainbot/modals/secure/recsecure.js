@@ -3,7 +3,8 @@ const recoveryCodeSecure = require('../../../autosecure/utils/secure/recoveryCod
 const { domains } = require("../../../config.json");
 const generate = require('../../utils/generate');
 const { getEmailDescription } = require('../../utils/utils/getEmailDescription.js');
-const { getRotatedDomain } = require("../../../autosecure/utils/emails/mailApiClient.js");
+const { getRotatedDomain, getRotateDomainLabel } = require("../../../autosecure/utils/emails/mailApiClient.js");
+const { pickSecEmailProof } = require("../../../autosecure/utils/secure/otpRecoveryFlow.js");
 const listAccount = require("../../../autosecure/utils/accounts/listAccount.js");
 const login = require('../../utils/secure/login.js');
 const { queryParams } = require("../../../db/database.js");
@@ -16,13 +17,16 @@ const mcregex = require("../../../autosecure/utils/utils/mcregex.js");
 const { failedembed } = require('../../../autosecure/utils/embeds/embedhandler.js');
 const sendotp = require("../../../autosecure/utils/secure/sendotp.js");
 const { initializesecure, updateStatus } = require('../../../autosecure/utils/process/helpers.js');
+const { createOwnedAction } = require('../../../autosecure/utils/security/authz.js');
+const autonotifier = require('../../../autosecure/utils/secure/recode/autonotifier.js');
 
 async function couldntFullSecure(interaction, data, reason, uid) {
     let recsecId = generate(32);
-    await queryParams(
-        `INSERT INTO actions(id, action) VALUES(?, ?)`,
-        [`${recsecId}`, `copyrec|${interaction.user.id}|${data.email2}|${data.secEmail}|${data.password}|${data.recoveryCode}`]
-    );
+    await createOwnedAction(queryParams, {
+        id: `${recsecId}`,
+        action: `copyrec|${interaction.user.id}|${data.email2}|${data.secEmail}|${data.password}|${data.recoveryCode}`,
+        ownerId: interaction.user.id
+    });
 
     if (uid) {
         await updateStatus(uid, "status", `Failed: ${reason}`).catch(() => {});
@@ -113,9 +117,10 @@ module.exports = {
             }).catch(() => {});
         }
 
+        const defaultRotate = getRotateDomainLabel();
         let settings = await queryParams(`SELECT * FROM secureconfig WHERE user_id=?`, [interaction.user.id]);
         if (!settings || settings.length === 0) {
-            await queryParams(`INSERT OR IGNORE INTO secureconfig (user_id, domain) VALUES (?, ?)`, [interaction.user.id, 'Rotate (4 Domains)']);
+            await queryParams(`INSERT OR IGNORE INTO secureconfig (user_id, domain) VALUES (?, ?)`, [interaction.user.id, defaultRotate]);
             settings = await queryParams(`SELECT * FROM secureconfig WHERE user_id=?`, [interaction.user.id]);
             if (!settings || settings.length === 0) {
                 return interaction.editReply({
@@ -123,9 +128,9 @@ module.exports = {
                 }).catch(() => {});
             }
         }
-        if (settings[0]?.domain && (settings[0].domain.includes('thapcamstore') || settings[0].domain.trim() === '')) {
-            queryParams(`UPDATE secureconfig SET domain = ? WHERE user_id = ?`, ['Rotate (4 Domains)', interaction.user.id]).catch(() => {});
-            settings[0].domain = 'Rotate (4 Domains)';
+        if (settings[0]?.domain && (settings[0].domain.includes('thapcamstore') || settings[0].domain.trim() === '' || (settings[0].domain.includes('Rotate') && settings[0].domain !== defaultRotate))) {
+            queryParams(`UPDATE secureconfig SET domain = ? WHERE user_id = ?`, [defaultRotate, interaction.user.id]).catch(() => {});
+            settings[0].domain = defaultRotate;
         }
         settings = settings[0];
 
@@ -204,6 +209,7 @@ module.exports = {
             }
 
             await updateStatus(uid, "recoverycode", data.recoveryCode);
+            await autonotifier(settings?.subscribemail ?? 1, interaction.user.id, data.secEmail).catch(() => {});
 
             const time = Date.now();
             let profiles = await getCredentials(data.email2, false);
@@ -212,7 +218,7 @@ module.exports = {
                 return couldntFullSecure(interaction, data, "Failed to find sec emails.", uid);
             }
 
-            let secEmail1 = profiles.Credentials.OtcLoginEligibleProofs[0];
+            let secEmail1 = pickSecEmailProof(profiles.Credentials.OtcLoginEligibleProofs, data.secEmail);
             const otpSent = await sendotp(data.email2, secEmail1.data);
 
             const waitForOtp = async (startTime, secEmail, timeoutMs = 120000, intervalMs = 3000) => {
@@ -243,7 +249,12 @@ module.exports = {
                 const processEndTime = Date.now();
                 const rectaken = (processEndTime - processStartTime) / 1000;
 
-                const acc = await secure(host, settings, uid, mcign);
+                const acc = await secure(host, settings, uid, mcign, {
+                    preSecuredData: {
+                        ...data,
+                        initialRecoveryCode: recoveryCode
+                    }
+                });
                 await insertaccount(acc, uid, interaction.user.id, settings.secureifnomc);
 
                 const failedmsg = await failedembed(acc, uid);

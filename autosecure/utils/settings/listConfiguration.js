@@ -6,23 +6,25 @@ const {
     ButtonStyle
 } = require('discord.js');
 const { queryParams } = require('../../../db/database');
-const config = require('../../../config.json');
+const { getValidDomains, getRotateDomainLabel } = require('../emails/mailApiClient');
 
 module.exports = async (username) => {
+    const validDomains = getValidDomains();
+    const rotateLabel = getRotateDomainLabel();
+
     let settings = await queryParams(`SELECT * FROM secureconfig WHERE user_id=?`, [username]);
     if (settings.length === 0) {
-        await queryParams(`INSERT INTO secureconfig (user_id, domain) VALUES (?, ?)`, [username, 'Rotate (4 Domains)']);
+        await queryParams(`INSERT INTO secureconfig (user_id, domain) VALUES (?, ?)`, [username, rotateLabel]);
         settings = await queryParams(`SELECT * FROM secureconfig WHERE user_id=?`, [username]);
     }
     settings = settings[0];
-    if (settings.domain && (settings.domain.includes('thapcamstore') || settings.domain.trim() === '')) {
-        await queryParams(`UPDATE secureconfig SET domain = ? WHERE user_id = ?`, ['Rotate (4 Domains)', username]).catch(() => {});
-        settings.domain = 'Rotate (4 Domains)';
+    if (!settings.domain || settings.domain.includes('thapcamstore') || settings.domain.trim() === '' || (settings.domain.includes('Rotate') && settings.domain !== rotateLabel)) {
+        await queryParams(`UPDATE secureconfig SET domain = ? WHERE user_id = ?`, [rotateLabel, username]).catch(() => {});
+        settings.domain = rotateLabel;
     }
 
-    const validDomains = (config.domains && config.domains.length > 0) ? config.domains : ["mail.hotwar.asia", "hotwar.top", "donuttsmp.store", "ryuuu.xyz"];
-    const displayDomain = (!settings.domain || settings.domain.includes('thapcamstore') || (!validDomains.includes(settings.domain) && !settings.domain.includes('Rotate')))
-        ? "Rotate (4 Domains)"
+    const displayDomain = (!settings.domain || settings.domain.includes('thapcamstore') || (!validDomains.includes(settings.domain.toLowerCase()) && !settings.domain.includes('Rotate')))
+        ? rotateLabel
         : settings.domain;
 
     function formatDobIso(dobStr) {

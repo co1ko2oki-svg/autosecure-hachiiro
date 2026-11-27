@@ -3,8 +3,7 @@ const { queryParams } = require("../../../db/database");
 const config = require("../../../config.json");
 const { codeblock } = require("../../../autosecure/utils/process/helpers");
 const { parsePurchases } = require("../../../autosecure/utils/info/parsePurchases");
-
-const isOwner = require("../../../db/isOwner");
+const { isAccountAuthorized } = require("../../../autosecure/utils/security/authz");
 
 module.exports = {
     name: "extrainformation",
@@ -12,20 +11,17 @@ module.exports = {
     callback: async (client, interaction) => {
         try {
             const parts = interaction.customId.split("|");
-            let uid;
+            const uid = parts.length === 3 ? parts[2] : parts[1];
+            if (!uid) {
+                return interaction.reply({ content: "Invalid UID.", ephemeral: true });
+            }
 
-            if (parts.length === 3) {
-                const [, userId, targetUid] = parts;
-                const isUserOwner = await isOwner(interaction.user.id);
-                if (userId && interaction.user.id !== userId && !isUserOwner) {
-                    return interaction.reply({
-                        content: "You do not have permission to view extra information for this account.",
-                        ephemeral: true,
-                    });
-                }
-                uid = targetUid;
-            } else {
-                uid = parts[1];
+            const hasAccess = await isAccountAuthorized(client, interaction.user.id, uid);
+            if (!hasAccess) {
+                return interaction.reply({
+                    content: "You do not have permission to view extra information for this account.",
+                    ephemeral: true,
+                });
             }
 
             const results = await client.queryParams("SELECT * FROM extrainformation WHERE uid = ?", [uid]);

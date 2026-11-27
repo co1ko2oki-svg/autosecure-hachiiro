@@ -4,6 +4,7 @@ const validEmail = require('../../../autosecure/utils/emails/validEmail');
 const config = require("../../../config.json");
 const emailMsg = require("../../../autosecure/utils/emails/emailMsg");
 const isOwner = require("../../../db/isOwner");
+const autonotifier = require("../../utils/secure/recode/autonotifier");
 
 module.exports = {
     name: "mail",
@@ -128,6 +129,7 @@ module.exports = {
                 }
 
                 await queryParams('INSERT INTO registeredemails (user_id, email) VALUES (?, ?)', [userId, email]);
+                await autonotifier(1, userId, email).catch(() => {});
 
                 try {
                     const [pfx, dom] = email.split('@');

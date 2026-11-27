@@ -17,6 +17,9 @@ debug/*
 
 # Secrets
 .env.*
+!.env.example
+*.bak
+*.old
 
 # Database
 *.sqlite

@@ -1,9 +1,7 @@
 const config = require("../../config.json");
 const { createhelppanel } = require("./guidepanel");
 const featurepanel = require("./featurepanel");
-const purchasepanel = require("./purchasepanel");
 const { mainclaimembed } = require("./usernotifications");
-const { EmbedBuilder, ActionRowBuilder, StringSelectMenuBuilder } = require("discord.js");
 
 async function autoPostPanel(client, channelId, panelName, generateContent) {
     if (!channelId || typeof channelId !== 'string' || channelId.trim() === '') return;
@@ -44,38 +42,7 @@ async function initializeAutoPanels(client) {
         await autoPostPanel(client, featCh, "Features", async () => featurepanel());
     }
 
-    // 3. Purchase Panel
-    const purCh = config.purchasechannel || config.purchase;
-    if (purCh) {
-        await autoPostPanel(client, purCh, "Purchase", async () => purchasepanel());
-    }
-
-    // 4. Ticket Support Panel
-    const tickCh = config.ticketchannel || config.ticket;
-    if (tickCh) {
-        await autoPostPanel(client, tickCh, "Ticket", async () => {
-            const ticketEmbed = new EmbedBuilder()
-                .setTitle('VinGr0ups3cur3 Support')
-                .setDescription('Select the type of support ticket you need from the menu below:')
-                .setColor(0xC8A2C8);
-
-            const ticketOptions = new StringSelectMenuBuilder()
-                .setCustomId(`createticket|system`)
-                .setPlaceholder('Select ticket type...')
-                .addOptions([
-                    { label: 'License Support', description: 'Help with license / purchase', value: 'license' },
-                    { label: 'General Support', description: 'General questions and help', value: 'support' },
-                    { label: 'Bug Report', description: 'Report a problem or bug', value: 'bug' }
-                ]);
-
-            return {
-                embeds: [ticketEmbed],
-                components: [new ActionRowBuilder().addComponents(ticketOptions)]
-            };
-        });
-    }
-
-    // 5. Unclaimed / Draw Hit Panel
+    // 3. Unclaimed / Draw Hit Panel
     const claimCh = config.claimchannel || config.claim;
     if (claimCh) {
         await autoPostPanel(client, claimCh, "Unclaimed/Draw Hit", async () => mainclaimembed(client));

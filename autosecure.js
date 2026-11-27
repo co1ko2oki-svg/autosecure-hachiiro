@@ -23,6 +23,7 @@ const { initializeController } = require("./mainbot/controllerbot");
 const initializeBots = require("./mainbot/handlers/initializeBots");
 const owners = require("./configLoader").owners || [];
 const hasAccess = require("./db/access");
+const { getRotateDomainLabel } = require("./autosecure/utils/emails/mailApiClient");
 const generate = require("./autosecure/utils/generate");
 const pm2 = require("pm2");
 const { setupGlobalErrorHandlers } = require("./autosecure/utils/process/gracefulShutdown");
@@ -114,7 +115,7 @@ async function startBot(restart = false) {
           [ownerId]
         );
         if (secureExists.length === 0) {
-          await queryParams("INSERT INTO secureconfig (user_id, domain) VALUES (?, ?)", [ownerId, 'Rotate (4 Domains)']);
+          await queryParams("INSERT INTO secureconfig (user_id, domain) VALUES (?, ?)", [ownerId, getRotateDomainLabel()]);
         }
 
         const expiry = (Date.now() + durationMs).toString();

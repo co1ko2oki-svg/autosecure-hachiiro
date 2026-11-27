@@ -1,6 +1,7 @@
 const generateotp = require("../../utils/secure/codefromsecret");
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
-const isOwner = require("../../../db/isOwner");
+const { queryParams } = require("../../../db/database");
+const { isAccountAuthorized, assertActionOwner } = require("../../utils/security/authz");
 
 module.exports = {
     name: "auth",
@@ -8,29 +9,14 @@ module.exports = {
     userOnly: true,
     callback: async (client, interaction) => {
         try {
-            const parts = interaction.customId.split("|");
+            const parts = (interaction.customId || "").split("|");
             let secretKey;
             let refreshCustomId;
+            const dbExec = client.queryParams || queryParams;
 
             if (parts.length === 3) {
                 const [, userId, uid] = parts;
-                const isUserOwner = await isOwner(interaction.user.id);
-                const isBotOwner = client.username && client.username === interaction.user.id;
-
-                let hasAccess = isUserOwner || isBotOwner;
-                if (!hasAccess) {
-                    const ownRows = await client.queryParams("SELECT 1 FROM accountsbyuser WHERE uid = ? AND user_id = ?", [uid, interaction.user.id]);
-                    if (ownRows && ownRows.length > 0) {
-                        hasAccess = true;
-                    } else if (client.username) {
-                        const childPerm = await client.queryParams("SELECT viewaccounts, admin FROM users WHERE user_id = ? AND child = ?", [client.username, interaction.user.id]);
-                        if (childPerm && childPerm.length > 0 && (childPerm[0].viewaccounts === 1 || childPerm[0].admin === 1)) {
-                            const botOwnRows = await client.queryParams("SELECT 1 FROM accountsbyuser WHERE uid = ? AND user_id = ?", [uid, client.username]);
-                            if (botOwnRows && botOwnRows.length > 0) hasAccess = true;
-                        }
-                    }
-                }
-
+                const hasAccess = await isAccountAuthorized(client, interaction.user.id, uid);
                 if (!hasAccess) {
                     return interaction.reply({
                         content: "You do not have permission to view 2FA codes for this account.",
@@ -38,7 +24,7 @@ module.exports = {
                     });
                 }
 
-                const accountRows = await client.queryParams("SELECT secretkey FROM accounts WHERE uid = ?", [uid]);
+                const accountRows = await dbExec("SELECT secretkey FROM accounts WHERE uid = ?", [uid]);
                 if (!accountRows || accountRows.length === 0) {
                     return interaction.reply({
                         content: "Account not found.",
@@ -47,9 +33,24 @@ module.exports = {
                 }
                 secretKey = accountRows[0].secretkey;
                 refreshCustomId = `tfa|${userId}|${uid}`;
+            } else if (parts.length === 2) {
+                const auth = await assertActionOwner(client, interaction, parts[1], {
+                    expectedType: "auth",
+                    dbExec
+                });
+                if (!auth.ok) {
+                    return interaction.reply({
+                        content: "You do not have permission to view 2FA codes for this account.",
+                        ephemeral: true
+                    });
+                }
+                secretKey = auth.parts[1];
+                refreshCustomId = `tfa|${parts[1]}`;
             } else {
-                secretKey = parts[1];
-                refreshCustomId = `tfa|${secretKey}`;
+                return interaction.reply({
+                    content: "Invalid authentication action.",
+                    ephemeral: true
+                });
             }
 
             if (
@@ -71,12 +72,8 @@ module.exports = {
                 });
             }
 
-            let data = await generateotp(secretKey);
-            let code;
-            
-            if (data && data.otp) {
-                code = data.otp;
-            }
+            const data = await generateotp(secretKey);
+            const code = data && data.otp ? data.otp : null;
 
             if (!code) {
                 return interaction.reply({
@@ -86,7 +83,6 @@ module.exports = {
             }
 
             const relativeTime = `<t:${data.nextResetEpoch}:R>`;
-            
             const embed = new EmbedBuilder()
                 .setTitle("Authenticator Code")
                 .setDescription(`\`\`\`\n${code}\n\`\`\`\nExpires: ${relativeTime}`)

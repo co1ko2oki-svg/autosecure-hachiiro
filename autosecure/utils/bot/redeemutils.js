@@ -48,13 +48,15 @@
 
     await queryParams("DELETE FROM licenses WHERE license=?", [license]);
 
-    try {
-      const guild = await client.guilds.fetch(guildid);
-      const member = await guild.members.fetch(interaction.user.id);
-      await member.roles.add(roleid);
-      console.log(`Role assigned to ${interaction.user.tag}`);
-    } catch (roleError) {
-      console.error("Role assignment failed:", roleError);
+    if (guildid && roleid) {
+      try {
+        const guild = await client.guilds.fetch(guildid);
+        const member = await guild.members.fetch(interaction.user.id);
+        await member.roles.add(roleid);
+        console.log(`Role assigned to ${interaction.user.tag}`);
+      } catch (roleError) {
+        console.warn(`Role assignment skipped/failed (guild=${guildid}, role=${roleid}): ${roleError?.message || roleError}`);
+      }
     }
 
     try {

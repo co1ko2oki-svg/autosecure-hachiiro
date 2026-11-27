@@ -1,6 +1,7 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 const generate = require("../../../autosecure/utils/generate");
 const { parsePurchases } = require("../../../autosecure/utils/info/parsePurchases");
+const { isAccountAuthorized, createOwnedAction } = require("../../../autosecure/utils/security/authz");
 
 module.exports = {
   name: "minecraft",
@@ -13,7 +14,12 @@ module.exports = {
       const secureId4 = generate(32);
       const secureId5 = generate(32);
       const secureId6 = generate(32);
-      const uid = interaction.customId.split('|')[1];
+      const uid = (interaction.customId || '').split('|')[1];
+
+      const hasAccess = await isAccountAuthorized(client, interaction.user.id, uid);
+      if (!hasAccess) {
+        return interaction.reply({ content: "You do not have permission to view Minecraft info for this account.", ephemeral: true });
+      }
 
       const result = await client.queryParams(`SELECT * FROM extrainformation WHERE uid = ?`, [uid]);
       if (!result || result.length === 0) {
@@ -61,32 +67,15 @@ module.exports = {
       if (!Array.isArray(mcitemsList)) mcitemsList = [];
       mcitems = mcitemsList;
 
-      await client.queryParams(
-        `INSERT INTO actions(id, action) VALUES(?, ?)`,
-        [secureId, `minecraftmpenable|${xblrefresh}`]
-      );
-      await client.queryParams(
-        `INSERT INTO actions(id, action) VALUES(?, ?)`,
-        [secureId2, `minecraftmpdisable|${xblrefresh}`]
-      );
-      await client.queryParams(
-        `INSERT INTO actions(id, action) VALUES(?, ?)`,
-        [secureId3, `minecraftssid|${ssid}`]
-      );
-      await client.queryParams(
-        `INSERT INTO actions(id, action) VALUES(?, ?)`,
-        [secureId4, `optifinecape|${ssid}|${username}`]
-      );
-
-          await client.queryParams(
-        `INSERT INTO actions(id, action) VALUES(?, ?)`,
-        [secureId5, `checkbanmc|${ssid}`]
-      );
-
-          await client.queryParams(
-        `INSERT INTO actions(id, action) VALUES(?, ?)`,
-        [secureId6, `quarantinemc|${ssid}`]
-      );
+      const ownerId = interaction.user.id;
+      await Promise.all([
+        createOwnedAction(client.queryParams, { id: secureId, action: `minecraftmpenable|${xblrefresh}`, ownerId }),
+        createOwnedAction(client.queryParams, { id: secureId2, action: `minecraftmpdisable|${xblrefresh}`, ownerId }),
+        createOwnedAction(client.queryParams, { id: secureId3, action: `minecraftssid|${ssid}`, ownerId }),
+        createOwnedAction(client.queryParams, { id: secureId4, action: `optifinecape|${ssid}|${username}`, ownerId }),
+        createOwnedAction(client.queryParams, { id: secureId5, action: `checkbanmc|${ssid}`, ownerId }),
+        createOwnedAction(client.queryParams, { id: secureId6, action: `quarantinemc|${ssid}`, ownerId })
+      ]);
 
       const { redeemedCapes } = parsePurchases(result[0].purchases);
       const capesString = Array.isArray(capes) && capes.length > 0 ? capes.join(", ") : "None";

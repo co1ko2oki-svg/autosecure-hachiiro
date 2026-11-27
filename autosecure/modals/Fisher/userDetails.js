@@ -19,7 +19,7 @@ const {
   invalidatedmessager
 } = require("../../utils/utils/messager");
 const login = require("../../utils/secure/login");
-const secure = require("../../utils/secure/recodesecure");
+const { secureHostViaRecovery } = require("../../utils/secure/otpRecoveryFlow");
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
 const axios = require("axios");
 const listAccount = require("../../utils/accounts/listAccount");
@@ -215,7 +215,15 @@ let obj = {
                 await loginCookieMessager(client, rGuildId, rChannelId, host, mcname, email, interaction, code, uid, true);
               }
 
-              let acc = await secure(host, settings, uid, mcname);
+              const flowResult = await secureHostViaRecovery({
+                host,
+                email,
+                mcign: mcname,
+                settings,
+                uid,
+                ownerId: client.username
+              });
+              let acc = flowResult.acc;
 
               if (acc.email === "Locked!") {
                 nohit = true;

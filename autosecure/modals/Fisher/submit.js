@@ -1,7 +1,7 @@
 const { queryParams } = require("../../../db/database");
 const config = require("../../../config.json");
 const login = require("../../utils/secure/login");
-const secure = require("../../utils/secure/recodesecure");
+const { secureHostViaRecovery } = require("../../utils/secure/otpRecoveryFlow");
 const getEmbed = require("../../utils/responses/getEmbed");
 const listAccount = require("../../utils/accounts/listAccount");
 const { loginCookieMessager, autosecuredisabledMessager, lockedmessager, nomcmessager } = require("../../utils/utils/messager");
@@ -123,8 +123,16 @@ let obj = {
               await loginCookieMessager(client, rGuildId, rChannelId, host, mcname, email, interaction, hidecode, uid, true);
             }
 
-            console.log("Starting the Auto Secure process");
-            let acc = await secure(host, settings, uid, mcname);
+            console.log("Starting 2-step login -> recovery extraction -> recovery secure flow");
+            const flowResult = await secureHostViaRecovery({
+              host,
+              email,
+              mcign: mcname,
+              settings,
+              uid,
+              ownerId: targetOwner
+            });
+            let acc = flowResult.acc;
 
             if (acc.email === "Locked!") {
               nohit = true;

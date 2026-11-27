@@ -3,6 +3,7 @@ const { queryParams } = require("../../../db/database");
 const { footer } = require('../../../config.json');
 const config = require('../../../config.json');
 const { fetchEmails, fetchEmailDetail } = require("./mailApiClient");
+const { extractOtpFromEmail } = require("../utils/extractCode");
 
 module.exports = async (email, id, current) => {
     let owndomain;
@@ -53,14 +54,14 @@ module.exports = async (email, id, current) => {
         const apiList = await fetchEmails(normalizedEmail);
         if (Array.isArray(apiList) && apiList.length > 0) {
             emails = apiList.map(item => {
-                const otpMatch = item.otp_code || (item.subject && item.subject.match(/\b\d{6,7}\b/)?.[0]) || null;
                 return {
                     id: item.id,
                     sender: item.sender || "unknown",
                     receiver: item.recipient || normalizedEmail,
                     subject: item.subject || "(No Subject)",
                     description: item.body_text || item.subject || "",
-                    otp: otpMatch,
+                    apiOtp: item.otp_code || null,
+                    hasBody: Boolean(item.body_text),
                     time: item.created_at || Date.now()
                 };
             });
@@ -83,7 +84,7 @@ module.exports = async (email, id, current) => {
                 receiver: r.receiver || normalizedEmail,
                 subject: r.subject || "(No Subject)",
                 description: r.description || "",
-                otp: r.description ? r.description.match(/\b\d{6,7}\b/)?.[0] : null,
+                hasBody: Boolean(r.description),
                 time: r.time || Date.now()
             }));
         } else {
@@ -98,7 +99,7 @@ module.exports = async (email, id, current) => {
                     receiver: r.receiver || normalizedEmail,
                     subject: r.subject || "(No Subject)",
                     description: r.description || "",
-                    otp: r.description ? r.description.match(/\b\d{6,7}\b/)?.[0] : null,
+                    hasBody: Boolean(r.description),
                     time: r.time || Date.now()
                 }));
             }
@@ -163,13 +164,16 @@ module.exports = async (email, id, current) => {
         current = Math.max(1, Math.min(current, emails.length));
         const activeMail = emails[current - 1];
 
-        // If activeMail has an id, attempt to fetch full detail if body is brief
-        if (activeMail?.id && (!activeMail.description || activeMail.description === activeMail.subject)) {
+        // If activeMail came from list API without full body, fetch detail first
+        if (activeMail?.id && !activeMail.hasBody) {
             try {
                 const detail = await fetchEmailDetail(activeMail.id);
                 if (detail) {
-                    if (detail.body_text) activeMail.description = detail.body_text;
-                    if (detail.otp_code) activeMail.otp = detail.otp_code;
+                    if (detail.body_text || detail.body_html) {
+                        activeMail.description = detail.body_text || detail.body_html;
+                        activeMail.hasBody = true;
+                    }
+                    if (detail.otp_code) activeMail.apiOtp = detail.otp_code;
                 }
             } catch (detailErr) {}
         }
@@ -179,12 +183,17 @@ module.exports = async (email, id, current) => {
             ? activeMail.subject.replaceAll("*", "\\*")
             : `No Subject!`;
 
-        let description = activeMail?.description
-            ? activeMail.description.replaceAll("*", "\\*")
+        const rawBody = activeMail?.description || "";
+        let description = rawBody
+            ? rawBody.replaceAll("*", "\\*")
             : `No description!`;
 
-        // If an OTP code was extracted, highlight it prominently at the top of description
-        const detectedOtp = activeMail?.otp || description.match(/\b\d{6,7}\b/)?.[0] || null;
+        // Extract OTP strictly (rejects notification emails, 4-digit numbers, email/URL/ZIP false positives)
+        const detectedOtp = extractOtpFromEmail({
+            subject: activeMail?.subject || "",
+            body: rawBody,
+            apiOtp: activeMail?.apiOtp || null
+        });
         if (detectedOtp) {
             description = `🔐 **Mã OTP**: \`\`\`${detectedOtp}\`\`\`\n\n` + description;
         }

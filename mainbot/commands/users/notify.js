@@ -5,7 +5,7 @@ module.exports = {
     name: "notify",
     ownerOnly: true,
     default_member_permissions: "8",
-    dm_permission: false,
+    dm_permission: true,
     description: "Notify users when server is lost",
     options: [{
         name: "message",

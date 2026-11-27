@@ -4,9 +4,12 @@ const profile = require('../../utils/minecraft/profile');
 
 module.exports = {
   name: "optifinecape",
-  ownerOnly: true,
+  userOnly: true,
   callback: async (client, interaction) => {
     try {
+      if (!interaction.__ownedActionVerified) {
+        return interaction.reply({ content: "You do not have permission to perform this action.", ephemeral: true });
+      }
       await interaction.deferReply({ ephemeral: true });
       const parts = interaction.customId.split("|");
       const ssid = parts[1];

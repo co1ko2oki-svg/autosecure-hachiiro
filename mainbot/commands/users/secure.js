@@ -29,6 +29,10 @@ module.exports = {
           value: "zyger" 
         },
         {
+          name: "Bulk Recovery",
+          value: "bulkrec"
+        },
+        {
           name: "Secure Configuration",
           value: "config" 
         }
@@ -166,6 +170,29 @@ module.exports = {
             setLabel: "Change username",
             setPlaceholder: "3-16 characters",
             setStyle: TextInputStyle.Short
+          }
+        ]
+      ));
+    } else if (option === "bulkrec") {
+      return interaction.showModal(modalBuilder(`bulkrecsecure`, `Bulk Recovery`,
+        [
+          {
+            setCustomId: 'accounts',
+            setMaxLength: 4000,
+            setMinLength: 1,
+            setRequired: true,
+            setLabel: "Enter your emails and recovery codes",
+            setPlaceholder: "format: email:recoverycode",
+            setStyle: TextInputStyle.Paragraph
+          },
+          {
+            setCustomId: 'target_emails',
+            setMaxLength: 4000,
+            setMinLength: 0,
+            setRequired: false,
+            setLabel: "Enter emails to secure to",
+            setPlaceholder: "format: email per line or email:pass to secure to that pass aswell",
+            setStyle: TextInputStyle.Paragraph
           }
         ]
       ));

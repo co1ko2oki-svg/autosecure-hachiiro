@@ -4,9 +4,12 @@ const { disablemultiplayer } = require('../../utils/secure/disablemultiplayer');
 
 module.exports = {
   name: "minecraftmpenable",
-  ownerOnly: true,
+  userOnly: true,
   callback: async (client, interaction) => {
     try {
+      if (!interaction.__ownedActionVerified) {
+        return interaction.reply({ content: "You do not have permission to perform this action.", ephemeral: true });
+      }
       await interaction.deferReply({ ephemeral: true });
 
       const [t, xblrefresh, time] = interaction.customId.split('|');

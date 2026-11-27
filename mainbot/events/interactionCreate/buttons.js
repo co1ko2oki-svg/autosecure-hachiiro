@@ -5,16 +5,15 @@ const accountsmsg = require('../../../autosecure/utils/accounts/accountsmsg');
 const config = require("../../../config.json");
 const { ChannelType, PermissionsBitField, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const isOwner = require('../../../db/isOwner');
-const access = require("../../../db/access")
+const access = require("../../../db/access");
+const { isUserAuthorizedForOwner, SENSITIVE_ACTION_TYPES } = require('../../../autosecure/utils/security/authz');
 const listConfiguration = require('../../../autosecure/utils/settings/listConfiguration');
-const { handleConfirmClose, handleCopyButton, handleCloseButton } = require('../../utils/purchase/purchasethread');
 const {
     handlesecureconfig,
     handlecosmetics,
     handleprofilesplit,
     checkBlacklist,
     handleSortAccounts,
-    handletickets,
     handlesnewbot,
     handlesshowbot,
     showembedsmainbot
@@ -43,10 +42,6 @@ module.exports = async (client, interaction) => {
       await handleSortAccounts(client, interaction, params);
       return;
     } 
-    if (action === 'createticket') {
-      await handletickets(client, interaction, params);
-      return;
-    }  
     if (action === 'toggleconfig') {
       await handlesecureconfig(interaction);
       return;
@@ -92,7 +87,7 @@ module.exports = async (client, interaction) => {
     const [action, param, value] = interaction.customId.split('|');
 
     if (action === "action") {
-      let actionData = await client.queryParams(`SELECT * FROM actions WHERE id=?`, [param]);
+      let actionData = await client.queryParams(`SELECT id, action, owner_id, expires_at FROM actions WHERE id=?`, [param]);
       if (actionData.length === 0) {
         return interaction.reply({
           embeds: [
@@ -105,19 +100,26 @@ module.exports = async (client, interaction) => {
           ephemeral: true,
         });
       }
-      interaction.customId = actionData[0].action;
+      const row = actionData[0];
+      if (row.expires_at && Date.now() > Number(row.expires_at)) {
+        client.queryParams(`DELETE FROM actions WHERE id=?`, [row.id]).catch(() => {});
+        return interaction.reply({ content: `This action has expired.`, ephemeral: true });
+      }
+      const actType = String(row.action || "").split("|")[0];
+      if (row.owner_id) {
+        const ok = await isUserAuthorizedForOwner(client, interaction.user.id, row.owner_id, ["viewaccounts", "admin"]);
+        if (!ok) {
+          return interaction.reply({ content: `You are not authorized to perform this action.`, ephemeral: true });
+        }
+      } else if (SENSITIVE_ACTION_TYPES.has(actType)) {
+        return interaction.reply({ content: `This legacy action is disabled for security.`, ephemeral: true });
+      }
+      interaction.customId = row.action;
+      interaction.__ownedActionVerified = true;
+      interaction.__actionOwnerId = row.owner_id || interaction.user.id;
       button = client.buttons.find((btn) => btn.name === interaction.customId.split("|")[0]);
     } else {
       button = client.buttons.find((btn) => btn.name === action);
-    }
-
-    if (action === "purchaseclose"){
-      await handleCloseButton(interaction, interaction.customId.split("|")[1])
-    } else if (action === "purchasecopy"){
-      console.log(`Handling purchase copy.`)
-      await handleCopyButton(interaction, interaction.customId.split("|")[1])
-    } else if (action === "confirmclose"){
-      await handleConfirmClose(interaction, interaction.customId.split("|")[1])
     }
 
     if (!button) {

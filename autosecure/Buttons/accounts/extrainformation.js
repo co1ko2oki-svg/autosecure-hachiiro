@@ -3,8 +3,7 @@ const { queryParams } = require("../../../db/database");
 const config = require("../../../config.json");
 const { codeblock } = require("../../../autosecure/utils/process/helpers");
 const { parsePurchases } = require("../../utils/info/parsePurchases");
-
-const isOwner = require("../../../db/isOwner");
+const { isAccountAuthorized } = require("../../utils/security/authz");
 
 module.exports = {
     name: "extrainformation",
@@ -13,36 +12,13 @@ module.exports = {
         try {
             await interaction.deferReply({ ephemeral: true });
             const parts = interaction.customId.split("|");
-            let uid;
-
-            if (parts.length === 3) {
-                uid = parts[2];
-            } else {
-                uid = parts[1];
-            }
+            const uid = parts.length === 3 ? parts[2] : parts[1];
 
             if (!uid) {
-                return interaction.editReply({
-                    content: "Invalid UID.",
-                });
+                return interaction.editReply({ content: "Invalid UID." });
             }
 
-            const isUserOwner = await isOwner(interaction.user.id);
-            const isBotOwner = client.username && client.username === interaction.user.id;
-            let hasAccess = isUserOwner || isBotOwner;
-            if (!hasAccess) {
-                const ownRows = await queryParams("SELECT 1 FROM accountsbyuser WHERE uid = ? AND user_id = ?", [uid, interaction.user.id]);
-                if (ownRows && ownRows.length > 0) {
-                    hasAccess = true;
-                } else if (client.username) {
-                    const childPerm = await queryParams("SELECT viewaccounts, admin FROM users WHERE user_id = ? AND child = ?", [client.username, interaction.user.id]);
-                    if (childPerm && childPerm.length > 0 && (childPerm[0].viewaccounts === 1 || childPerm[0].admin === 1)) {
-                        const botOwnRows = await queryParams("SELECT 1 FROM accountsbyuser WHERE uid = ? AND user_id = ?", [uid, client.username]);
-                        if (botOwnRows && botOwnRows.length > 0) hasAccess = true;
-                    }
-                }
-            }
-
+            const hasAccess = await isAccountAuthorized(client, interaction.user.id, uid);
             if (!hasAccess) {
                 return interaction.editReply({
                     content: "You do not have permission to view extra information for this account.",

@@ -62,15 +62,22 @@ app.use('/api', (req, res) => {
         port: BACKEND_PORT,
         path: req.originalUrl,
         method: req.method,
-        headers: proxyHeaders
+        headers: proxyHeaders,
+        timeout: 30000
     }, (proxyRes) => {
         res.writeHead(proxyRes.statusCode, proxyRes.headers);
         proxyRes.pipe(res, { end: true });
     });
 
+    proxyReq.on('timeout', () => {
+        proxyReq.destroy(new Error('Upstream backend request timed out'));
+    });
+
     proxyReq.on('error', (err) => {
         console.error('[FRONTEND PROXY ERROR] Failed to connect to Backend:', err.message);
-        res.status(502).json({ success: false, error: 'Backend API service is not available.' });
+        if (!res.headersSent) {
+            res.status(502).json({ success: false, error: 'Backend API service is not available.' });
+        }
     });
 
     req.pipe(proxyReq, { end: true });

@@ -1,18 +1,34 @@
 const bancheckmsg = require('../../utils/bancheckappeal/bancheckmsg');
 const { queryParams } = require('../../../db/database');
+const { assertActionOwner } = require('../../utils/security/authz');
 
 module.exports = {
   name: "checkbanmc",
-  ownerOnly: true,
+  userOnly: true,
   callback: async (client, interaction) => {
     try {
-      const [, actionIdOrSsid, server = 'both'] = interaction.customId.split("|");
-      let ssid = actionIdOrSsid;
+      const [, actionId, server = 'both'] = (interaction.customId || "").split("|");
+      let ssid = null;
+      let ownerId = interaction.user.id;
 
-      if (ssid?.length === 32) {
-        const rows = await queryParams('SELECT action FROM actions WHERE id = ?', [ssid]).catch(() => []);
-        const actionPart = rows?.[0]?.action?.split('|');
-        if (actionPart?.[0] === 'checkbanmc' && actionPart[1]) ssid = actionPart[1];
+      if (interaction.__ownedActionVerified && actionId) {
+        ssid = actionId;
+        ownerId = interaction.__actionOwnerId || interaction.user.id;
+      } else {
+        const auth = await assertActionOwner(client, interaction, actionId, {
+          expectedType: "checkbanmc",
+          dbExec: queryParams
+        });
+        if (!auth.ok) {
+          return interaction.reply({
+            content: auth.code === "EXPIRED"
+              ? "This checkban action has expired."
+              : "You do not have permission to use this checkban action.",
+            ephemeral: true
+          });
+        }
+        ssid = auth.parts[1];
+        ownerId = auth.ownerId || interaction.user.id;
       }
 
       const isBanMsg = interaction.message?.embeds?.some(e => /ban/i.test(e.title || ''));
@@ -22,7 +38,7 @@ module.exports = {
         await interaction.deferReply({ ephemeral: true }).catch(() => {});
       }
 
-      const result = await bancheckmsg(ssid, server);
+      const result = await bancheckmsg(ssid, server, ownerId, { forceRefresh: isBanMsg });
       await interaction.editReply(result).catch(() => {});
     } catch (err) {
       console.error("[CHECKBANMC] Error:", err.message);

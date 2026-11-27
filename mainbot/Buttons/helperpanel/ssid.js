@@ -1,25 +1,27 @@
-const { EmbedBuilder, AttachmentBuilder } = require('discord.js');
-const path = require('path');
+const { EmbedBuilder } = require('discord.js');
 
 module.exports = {
   name: 'ssidhelp',
   callback: async (client, interaction) => {
     try {
       const embed = new EmbedBuilder()
-        .setTitle('SSID Information')
-        .setDescription('A SSID (Session-ID) for Minecraft is a temporary authentication token that you can use for max. 24 hours to log onto a Minecraft Account.\n\n**How do I log on with it?**\nUse the SchubiAuth mod and put it into the mods folder of a 1.8.9 instance of Forge. See the attachment for this mod. To generate an SSID, use /getssid!')
+        .setTitle('SSID Information & Official Authentication')
+        .setDescription(
+          'An SSID (Minecraft Session Token) is a temporary session credential that grants direct access to a Minecraft account.\n\n' +
+          '**Security Notice:**\n' +
+          'Unverified third-party `.jar` mods (`SchubiAuthV2.jar`) have been removed from distribution due to security policy.\n\n' +
+          '**Recommended Login Flow:**\n' +
+          'Use the official Minecraft Launcher or Microsoft OAuth login (`login.live.com`) with your account email, password, and authenticator OTP (`/authcode`). Never load unverified `.jar` files or share your session token with untrusted tools.'
+        )
         .setColor('#c6d2dd');
-
-      const attachment = new AttachmentBuilder(path.join(__dirname, './SchubiAuthV2.jar'), { name: 'SchubiAuthV2.jar' });
 
       await interaction.reply({
         embeds: [embed],
-        files: [attachment],
         ephemeral: true,
       });
     } catch (error) {
-      console.error('Error sending SSID attachment:', error);
-      await interaction.reply({ content: 'There was an error processing your request.', ephemeral: true });
+      console.error('Error sending SSID help:', error);
+      await interaction.reply({ content: 'There was an error processing your request.', ephemeral: true }).catch(() => {});
     }
   },
 };

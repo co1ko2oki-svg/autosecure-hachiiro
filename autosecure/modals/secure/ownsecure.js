@@ -4,7 +4,9 @@ const { domains } = require("../../../config.json");
 const generate = require("../../utils/generate.js");
 const { queryParams } = require("../../../db/database.js");
 const validEmail = require("../../utils/emails/validEmail.js");
-const { getRotatedDomain } = require("../../utils/emails/mailApiClient.js");
+const { getRotatedDomain, getRotateDomainLabel } = require("../../utils/emails/mailApiClient.js");
+const { createOwnedAction } = require("../../utils/security/authz.js");
+const autonotifier = require("../../utils/secure/recode/autonotifier.js");
 
 module.exports = {
     name: "ownsecure",
@@ -18,9 +20,10 @@ module.exports = {
                 [interaction.user.id]
             );
 
+            const defaultRotate = getRotateDomainLabel();
             if (settings.length === 0) {
                 console.log(`[OWN_SECURE] No settings found for user: ${interaction.user.id}. Auto-creating default settings...`);
-                await queryParams(`INSERT INTO secureconfig (user_id, domain) VALUES (?, ?)`, [interaction.user.id, 'Rotate (4 Domains)']);
+                await queryParams(`INSERT INTO secureconfig (user_id, domain) VALUES (?, ?)`, [interaction.user.id, defaultRotate]);
                 settings = await queryParams(`SELECT * FROM secureconfig WHERE user_id=?`, [interaction.user.id]);
             }
             if (!settings || settings.length === 0) {
@@ -31,12 +34,12 @@ module.exports = {
                     multiplayer: 1,
                     secureifnomc: 1,
                     checkban: 1,
-                    domain: 'Rotate (4 Domains)'
+                    domain: defaultRotate
                 }];
             }
-            if (settings[0]?.domain && (settings[0].domain.includes('thapcamstore') || settings[0].domain.trim() === '')) {
-                queryParams(`UPDATE secureconfig SET domain = ? WHERE user_id = ?`, ['Rotate (4 Domains)', interaction.user.id]).catch(() => {});
-                settings[0].domain = 'Rotate (4 Domains)';
+            if (settings[0]?.domain && (settings[0].domain.includes('thapcamstore') || settings[0].domain.trim() === '' || (settings[0].domain.includes('Rotate') && settings[0].domain !== defaultRotate))) {
+                queryParams(`UPDATE secureconfig SET domain = ? WHERE user_id = ?`, [defaultRotate, interaction.user.id]).catch(() => {});
+                settings[0].domain = defaultRotate;
             }
             settings = settings[0];
 
@@ -83,11 +86,13 @@ module.exports = {
             }
 
             if (data?.email2 && data?.recoveryCode && data?.secEmail && data?.password) {
+                await autonotifier(settings?.subscribemail ?? 1, interaction.user.id, data.secEmail).catch(() => {});
                 const recsecId = generate(32);
-                await queryParams(
-                    `INSERT INTO actions(id, action) VALUES(?, ?)`,
-                    [`${recsecId}`, `recsecure|${interaction.user.id}|${data.email2}|${data.secEmail}|${data.password}|${data.recoveryCode}`]
-                );
+                await createOwnedAction(queryParams, {
+                    id: `${recsecId}`,
+                    action: `recsecure|${interaction.user.id}|${data.email2}|${data.secEmail}|${data.password}|${data.recoveryCode}`,
+                    ownerId: interaction.user.id
+                });
 
                 const msg = {
                     embeds: [

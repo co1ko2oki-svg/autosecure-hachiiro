@@ -3,6 +3,8 @@ const getStats = require("../hypixelapi/getStats");
 const generate = require("../generate");
 const getembedautosec = require("../responses/getembedsautosec");
 const statsembed = require("../stats/statsembed");
+const { buildAccountNote } = require("./buildAccountNote");
+const { createOwnedAction } = require("../security/authz");
 const checkmc = require("../../../db/checkmc");
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
 
@@ -84,7 +86,6 @@ module.exports = async (acc, uid, client, interaction) => {
     let ssidId = generate(32);
     let secureId = generate(32);
     let copyTextId = generate(32);
-    let checkBanId = generate(32);
 
     let cleanedkey = acc.secretkey && acc.secretkey !== "Disabled" ? acc.secretkey.replace(/\s+/g, "") : "Disabled";
     let sec = acc.secEmail && acc.secEmail !== "Failed" ? acc.secEmail : "None";
@@ -98,33 +99,34 @@ module.exports = async (acc, uid, client, interaction) => {
         }
 
         let capesForDb = Array.isArray(acc.capes) && acc.capes.length > 0 ? acc.capes.join(", ") : "None";
+        const extraRows = await client.queryParams(
+            `SELECT family, leftfamily, baninfo FROM extrainformation WHERE uid = ?`,
+            [uid]
+        ).catch(() => []);
+        const noteText = buildAccountNote({
+            acc,
+            extra: extraRows?.[0] || null,
+            mc: acc.mc,
+            secretkey: cleanedkey
+        });
 
         const actionPromises = [
-            client.queryParams(
-                `INSERT INTO actions(id, action) VALUES(?, ?)`,
-                [ssidId, `ssid|${acc.ssid || ""}${acc.xbl ? `|${acc.xbl}` : ""}`]
-            ),
-            client.queryParams(
-                `INSERT INTO actions(id, action) VALUES(?, ?)`,
-                [secureId, `securedata|${acc.recoverydata.email}|${acc.recoverydata.recovery}|${acc.recoverydata.secemail}|${acc.recoverydata.password}`]
-            ),
-            client.queryParams(
-                `INSERT INTO actions(id, action) VALUES(?, ?)`,
-                [
-                    copyTextId,
-                    `copyText|${interaction.user.id}|${acc.newName || ""}|${acc.mc || ""}|${capesForDb}|${acc.recoveryCode || ""}|${acc.email || ""}|${sec}|${cleanedkey}|${acc.password || ""}`
-                ]
-            )
+            createOwnedAction(client.queryParams, {
+                id: ssidId,
+                action: `ssid|${acc.ssid || ""}${acc.xbl ? `|${acc.xbl}` : ""}`,
+                ownerId: interaction.user.id
+            }),
+            createOwnedAction(client.queryParams, {
+                id: secureId,
+                action: `securedata|${acc.recoverydata.email}|${acc.recoverydata.recovery}|${acc.recoverydata.secemail}|${acc.recoverydata.password}`,
+                ownerId: interaction.user.id
+            }),
+            createOwnedAction(client.queryParams, {
+                id: copyTextId,
+                action: `copyText|${interaction.user.id}|${acc.newName || ""}|${acc.mc || ""}|${capesForDb}|${acc.recoveryCode || ""}|${acc.email || ""}|${sec}|${cleanedkey}|${acc.password || ""}|${noteText}`,
+                ownerId: interaction.user.id
+            })
         ];
-
-        if (acc.ssid) {
-            actionPromises.push(
-                client.queryParams(
-                    `INSERT INTO actions(id, action) VALUES(?, ?)`,
-                    [checkBanId, `checkbanmc|${acc.ssid}`]
-                )
-            );
-        }
 
         await Promise.all(actionPromises);
 
@@ -169,7 +171,7 @@ module.exports = async (acc, uid, client, interaction) => {
                 .setStyle(ButtonStyle.Secondary)
                 .setEmoji("📧"),
             new ButtonBuilder()
-                .setCustomId(`auth|${cleanedkey}`)
+                .setCustomId(`auth|${interaction.user.id}|${uid}`)
                 .setStyle(ButtonStyle.Secondary)
                 .setEmoji("🔑")
         )
@@ -193,14 +195,14 @@ module.exports = async (acc, uid, client, interaction) => {
         );
     }
 
-    if (acc.ssid) {
-        row2Components.push(
-            new ButtonBuilder()
-                .setCustomId(`checkbanmc|${checkBanId}|both`)
-                .setLabel("Check Ban")
-                .setStyle(ButtonStyle.Primary)
-        );
-    }
+    const is2faDisabled = acc.secretkey === "Disabled" || acc.secretkey === "Option is disabled.";
+    row2Components.push(
+        new ButtonBuilder()
+            .setCustomId(`disable2fa|${interaction.user.id}|${uid}|reply`)
+            .setLabel(is2faDisabled ? "2FA Disabled" : "Remove TFA")
+            .setStyle(is2faDisabled ? ButtonStyle.Secondary : ButtonStyle.Danger)
+            .setDisabled(is2faDisabled)
+    );
 
     msg.components.push(
         new ActionRowBuilder().addComponents(row2Components)

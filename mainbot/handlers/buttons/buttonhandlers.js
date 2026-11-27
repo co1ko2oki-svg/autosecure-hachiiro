@@ -3,7 +3,7 @@ const getButtons = require('../../utils/getButtons');
 const { queryParams } = require('../../../db/database');
 const accountsmsg = require('../../../autosecure/utils/accounts/accountsmsg');
 const config = require("../../../config.json");
-const { ChannelType, PermissionsBitField, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, OverwriteType } = require('discord.js');
+const { EmbedBuilder } = require('discord.js');
 const isOwner = require('../../../db/isOwner');
 const access = require("../../../db/access");
 const listProfile = require("../../../autosecure/utils/hypixelapi/listProfile")
@@ -170,174 +170,6 @@ async function handleSortAccounts(client, interaction, params) {
   await interaction.update(msg);
 }
 
-async function handletickets(client, interaction, params) {
-  const category = config.ticketcategory;
-  const selected = interaction.values[0];
-  let purchase = selected === "purchase";
-  let license = selected === "license";
-  let suggestion = selected === "suggestion";
-  const userId = interaction.user.id;
-
-
-  try {
-    for (const [existingUserId, channelId] of client.tickets) {
-      if (existingUserId === userId) {
-        const existingChannel = await client.channels.fetch(channelId).catch(() => null);
-        
-        if (existingChannel) {
-          return await interaction.reply({
-            content: `❌ You already have an open ticket: <#${channelId}>\nPlease close it or wait for it to be resolved before creating a new one!`,
-            ephemeral: true
-          });
-        } else {
-          client.tickets.delete(existingUserId);
-        }
-      }
-    }
-
-    const countQuery = await queryParams(`SELECT ticketcount FROM controlbot WHERE id = 1`);
-    let currentCount = countQuery?.[0]?.ticketcount || 0;
-    const newTicketNumber = currentCount + 1;
-    
-    await queryParams(`UPDATE controlbot SET ticketcount = ? WHERE id = 1`, [newTicketNumber]);
-    let date = Date.now()
-    const guild = interaction.guild;
-    const ticketChannel = await guild.channels.create({
-      name: `ticket-${newTicketNumber}`,
-      topic: `Creator: @${interaction.user.username} | Category: ${selected} | Date: ${date}`,
-      type: ChannelType.GuildText,
-      parent: category,
-      permissionOverwrites: [
-        {
-          id: guild.id,
-          type: OverwriteType.Role,
-          deny: [PermissionsBitField.Flags.ViewChannel]
-        },
-        {
-          id: userId,
-          type: OverwriteType.Member,
-          allow: [
-            PermissionsBitField.Flags.ViewChannel,
-            PermissionsBitField.Flags.SendMessages,
-            PermissionsBitField.Flags.AttachFiles
-          ]
-        },
-        ...(config.owners || [])
-          .filter(ownerId => Boolean(ownerId) && ownerId !== userId)
-          .map(ownerId => ({
-            id: ownerId,
-            type: OverwriteType.Member,
-            allow: [
-              PermissionsBitField.Flags.ViewChannel,
-              PermissionsBitField.Flags.SendMessages,
-              PermissionsBitField.Flags.ManageMessages
-            ]
-          }))
-      ]
-    });
-
-    client.tickets.set(userId, ticketChannel.id);
-
-    const actionRow = new ActionRowBuilder()
-      .addComponents(
-        new ButtonBuilder()
-          .setCustomId(`addtoticket`)
-          .setLabel('Add user to ticket')
-          .setStyle(ButtonStyle.Primary),
-        new ButtonBuilder()
-          .setCustomId(`kick|${userId}`)
-          .setLabel('Kick')
-          .setStyle(ButtonStyle.Danger),
-        new ButtonBuilder()
-          .setCustomId(`ban|${userId}`)
-          .setLabel('Ban')
-          .setStyle(ButtonStyle.Danger),
-        new ButtonBuilder()
-          .setCustomId(`close|${userId}|${selected}`)
-          .setLabel('Close Ticket')
-          .setStyle(ButtonStyle.Primary)
-      );
-
-    let sentMessage;
-
-    if (purchase) {
-      const purchaseEmbed = new EmbedBuilder()
-        .setTitle(`Purchase Ticket #${newTicketNumber}`)
-        .setDescription(`This ticket is only meant for purchasing with an alternative payment method.\n\nYou can always purchase VinGr0ups3cur3 using Litecoin`)
-        .setColor(13158600)
-        .setFooter({ 
-          text: `Created by ${interaction.user.tag}`, 
-          iconURL: interaction.user.displayAvatarURL() 
-        });
-
-      const purchaseRow = new ActionRowBuilder()
-        .addComponents(
-          new ButtonBuilder()
-            .setLabel('Purchase with Litecoin')
-            .setURL(config.shoplink)
-            .setStyle(ButtonStyle.Link)
-        );
-
-      sentMessage = await ticketChannel.send({ 
-        content: `${interaction.user}`,
-        embeds: [purchaseEmbed],
-        components: [actionRow, purchaseRow]
-      });
-
-    } else if (license) {
-      const licenseEmbed = new EmbedBuilder()
-        .setTitle(`License Recovery Ticket #${newTicketNumber}`)
-        .setDescription(`To recover your VinGr0ups3cur3 access, please use the \`/recover\` command in this ticket along with the **latest license key** you purchased.\n\nIf you get a dm from the bot, your access was succesfully recovered. Please close the ticket in that case.\n\nIf you face other issues, feel free to ask here.`)
-        .setColor(13158600)
-        .setFooter({ 
-          text: `Created by ${interaction.user.tag}`, 
-          iconURL: interaction.user.displayAvatarURL() 
-        });
-
-      sentMessage = await ticketChannel.send({ 
-        content: `${interaction.user}`,
-        embeds: [licenseEmbed],
-        components: [actionRow]
-      });
-
-    } else {
-      const desp = suggestion
-      ? `Support will be with you shortly.\n\n**Ticket Type:** ${selected}\nPlease do /guides if you have any general questions and close the ticket!`
-      : `Support will be with you shortly.\n\n**Ticket Type:** ${selected}`;
-      const ticketEmbed = new EmbedBuilder()
-        .setTitle(`Ticket #${newTicketNumber}`)
-        .setDescription(desp)
-        .setColor(13158600)
-        .setFooter({ 
-          text: `Created by ${interaction.user.tag}`, 
-          iconURL: interaction.user.displayAvatarURL() 
-        });
-
-      sentMessage = await ticketChannel.send({ 
-        content: `${interaction.user}`,
-        embeds: [ticketEmbed],
-        components: [actionRow]
-      });
-    }
-
-    await sentMessage.pin().catch(error => {
-      console.error(`Failed to pin message in ticket ${ticketChannel.id}:`, error);
-    });
-
-    await interaction.reply({
-      content: `✅ Created a ticket for you! ${ticketChannel}`,
-      ephemeral: true
-    });
-
-  } catch (error) {
-    console.error(`[${new Date().toISOString()}] Error creating ticket for ${interaction.user.tag}:`, error);
-    await interaction.reply({
-      content: '❌ Failed to create ticket. Please try again or contact support.',
-      ephemeral: true
-    });
-  }
-}
-
 async function handlesnewbot(interaction){
     if (!await access(interaction.user.id)) {
       return interaction.reply({
@@ -371,7 +203,6 @@ module.exports = {
     handleprofilesplit,
     checkBlacklist,
     handleSortAccounts,
-    handletickets,
     handlesnewbot,
     handlesshowbot,
     showembedsmainbot

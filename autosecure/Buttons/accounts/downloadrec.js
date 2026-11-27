@@ -1,78 +1,48 @@
 const { AttachmentBuilder } = require("discord.js");
-const { queryParams } = require("../../../db/database");
+const { assertActionOwner } = require("../../utils/security/authz");
 
 module.exports = {
     name: "downloadrec",
+    userOnly: true,
     callback: async (client, interaction) => {
         try {
-            let copyTextId = interaction.customId.split("|")[1];
-            const results = await client.queryParams("SELECT action FROM actions WHERE id = ?", [copyTextId]);
+            const copyTextId = (interaction.customId || "").split("|")[1];
+            const auth = await assertActionOwner(client, interaction, copyTextId, {
+                expectedType: ["copyrec", "recsecure"],
+                requiredChildCols: ["viewaccounts", "admin"]
+            });
 
-            if (!results || results.length === 0) {
+            if (!auth.ok) {
                 return interaction.reply({
-                    content: `No action found for ID: ${copyTextId}`,
-                    ephemeral: true,
+                    content: auth.reason,
+                    ephemeral: true
                 });
             }
 
-            const parts = results[0].action.split("|");
-            let ownerId, email, secEmail, password, recoveryCode;
-            const isOwner = require("../../../db/isOwner");
-            const isUserOwner = await isOwner(interaction.user.id);
-
+            const parts = auth.parts;
+            let email, secEmail, password, recoveryCode;
             if (parts.length >= 6) {
-                [, ownerId, email, secEmail, password, recoveryCode] = parts;
+                [, , email, secEmail, password, recoveryCode] = parts;
             } else {
                 [, email, secEmail, password, recoveryCode] = parts;
             }
 
-            const isChildBotOwner = client.username && client.username === interaction.user.id;
-            let isAuthorized = isUserOwner || isChildBotOwner || (ownerId && interaction.user.id === ownerId);
-
-            if (!isAuthorized) {
-                const targetOwner = ownerId || client.username;
-                if (targetOwner) {
-                    const childPerm = await queryParams(
-                        "SELECT viewaccounts, admin FROM users WHERE user_id = ? AND child = ?",
-                        [targetOwner, interaction.user.id]
-                    );
-                    if (childPerm && childPerm.length > 0 && (childPerm[0].viewaccounts === 1 || childPerm[0].admin === 1)) {
-                        isAuthorized = true;
-                    }
-                }
-            }
-
-            if (!isAuthorized) {
-                return interaction.reply({
-                    content: "You are not authorized to download these credentials.",
-                    ephemeral: true,
-                });
-            }
-
-
-            const fileContent = `Email: ${email}
-Security Email: ${secEmail}
-Password: ${password}
-Recovery Code: ${recoveryCode}`;
-            
-
+            const fileContent = `Email: ${email}\nSecurity Email: ${secEmail}\nPassword: ${password}\nRecovery Code: ${recoveryCode}`;
             const fileBuffer = Buffer.from(fileContent, "utf-8");
-
-
-            const attachment = new AttachmentBuilder(fileBuffer, { name: `${copyTextId}.txt` });
-
+            const safeName = String(copyTextId).replace(/[^a-zA-Z0-9._-]/g, "_");
+            const attachment = new AttachmentBuilder(fileBuffer, { name: `${safeName}.txt` });
 
             await interaction.reply({
                 content: `Here's the download for your account:`,
                 files: [attachment],
-                ephemeral: true,
+                ephemeral: true
             });
         } catch (error) {
             console.error("Error downloading account details:", error);
             return interaction.reply({
                 content: "An error occurred while creating the file.",
-                ephemeral: true,
+                ephemeral: true
             });
         }
-    },
+    }
 };

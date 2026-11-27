@@ -204,7 +204,11 @@ function configureTrustProxy(app, mode = 'edge') {
         app.set('trust proxy', proxies.length === 1 ? proxies[0] : proxies);
     } else if (process.env.TRUST_PROXY) {
         const val = process.env.TRUST_PROXY.trim();
-        if (/^\d+$/.test(val)) {
+        if (val.toLowerCase() === 'true') {
+            app.set('trust proxy', true);
+        } else if (val.toLowerCase() === 'false') {
+            app.set('trust proxy', false);
+        } else if (/^\d+$/.test(val)) {
             app.set('trust proxy', parseInt(val, 10));
         } else {
             app.set('trust proxy', val);

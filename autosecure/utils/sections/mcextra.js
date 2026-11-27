@@ -1,6 +1,6 @@
 const { addquarantine } = require("../../../mainbot/handlers/quarantineutils");
 const checkmc = require("../../../db/checkmc");
-const { bancheck } = require("../../utils/bancheckappeal/bancheck");
+const { bancheck, applyBancheckResult } = require("../../utils/bancheckappeal/bancheck");
 const {
     updateStatus,
     updateExtraInformation,
@@ -29,7 +29,7 @@ const timeTracker = () => {
     };
 };
 
-module.exports = async function mcextra(axios, usertoken, xuid, gtg, settings, userid, uid, msauth, ssid, mc, oldname, optionalusername = null, username = null, mxbl) {
+module.exports = async function mcextra(axios, usertoken, xuid, gtg, settings, userid, uid, msauth, ssid, mc, oldname, optionalusername = null, username = null, mxbl, options = {}) {
     const isMcOwned = checkmc(mc) && oldname && oldname !== "Couldn't find!" && oldname !== "No Minecraft Profile";
     const mcextra = { 
         ban: null, 
@@ -85,55 +85,16 @@ module.exports = async function mcextra(axios, usertoken, xuid, gtg, settings, u
         })()
     );
 
-    // Hypixel Ban Check
-    if ((settings.checkban_hypixel || settings.checkban) && ssid && checkmc(mc)) {
+    // Auto Ban Check across Hypixel, DonutSMP, and MCPVP whenever MC account & SSID are available (unless deferred until post-secure)
+    if (!options?.skipBancheck && ssid && checkmc(mc)) {
         promises.push(
             (async () => {
                 try {
-                    const ban = await bancheck(ssid, 'hypixel');
-                    mcextra.banchecked = true;
-                    mcextra.ban = ban.ban;
-                    mcextra.banReason = ban.banReason;
-                    mcextra.banHypixel = ban;
-                    console.log(`[AUTOSECURER] Hypixel bancheck result:`, ban);
+                    const allBan = await bancheck(ssid, 'all');
+                    applyBancheckResult(mcextra, allBan);
+                    console.log(`[AUTOSECURER] Auto bancheck result -> Hypixel: ${allBan.ban}, Donut: ${allBan.donutBan}, MCPVP: ${allBan.mcpvpBan}`);
                 } catch (err) {
-                    console.error(`[AUTOSECURER] Hypixel bancheck error:`, err);
-                }
-            })()
-        );
-    }
-
-    // DonutSMP Ban Check
-    if (settings.checkban_donut && ssid && checkmc(mc)) {
-        promises.push(
-            (async () => {
-                try {
-                    const donutBan = await bancheck(ssid, 'donut');
-                    mcextra.donutBanchecked = true;
-                    mcextra.donutBan = donutBan.ban;
-                    mcextra.donutBanReason = donutBan.banReason;
-                    mcextra.banDonut = donutBan;
-                    console.log(`[AUTOSECURER] DonutSMP bancheck result:`, donutBan);
-                } catch (err) {
-                    console.error(`[AUTOSECURER] DonutSMP bancheck error:`, err);
-                }
-            })()
-        );
-    }
-
-    // MCPVP Ban Check
-    if (settings.checkban_mcpvp && ssid && checkmc(mc)) {
-        promises.push(
-            (async () => {
-                try {
-                    const mcpvpBan = await bancheck(ssid, 'mcpvp');
-                    mcextra.mcpvpBanchecked = true;
-                    mcextra.mcpvpBan = mcpvpBan.ban;
-                    mcextra.mcpvpBanReason = mcpvpBan.banReason;
-                    mcextra.banMcpvp = mcpvpBan;
-                    console.log(`[AUTOSECURER] MCPVP bancheck result:`, mcpvpBan);
-                } catch (err) {
-                    console.error(`[AUTOSECURER] MCPVP bancheck error:`, err);
+                    console.error(`[AUTOSECURER] Auto bancheck error:`, err);
                 }
             })()
         );

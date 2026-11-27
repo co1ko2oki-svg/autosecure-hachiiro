@@ -3,8 +3,8 @@ const { simpleParser } = require('mailparser');
 const { queryParams } = require("../../db/database");
 const embedWrapper = require("../utils/emails/embedWrapper");
 const { ignoreEmails } = require("../../config.json");
-const EventEmitter = require('events');
-const config = require('../../config.json');
+const config = require('../../configLoader');
+const { fetchEmails } = require('../../autosecure/utils/emails/mailApiClient');
 
 // --- Config ---
 const SMTP_PORT = Number(process.env.SMTP_PORT || config.smtpPort || 2525);
@@ -58,10 +58,94 @@ function initialize(discordClient) {
     client = discordClient;
     console.log('[EMAIL] Handler initialized with Discord client');
     if (config?.mailApi?.url) {
-        console.log(`[EMAIL] Web Mail API active (${config.mailApi.url}). Local SMTP listener disabled.`);
+        console.log(`[EMAIL] Web Mail API active (${config.mailApi.url}). Starting automatic mail notification poller.`);
+        startWebMailNotifierPoller();
         return;
     }
     startSMTPServer();
+}
+
+let apiPollerTimer = null;
+let apiPollerRunning = false;
+const pollerStartMs = Date.now();
+const notifiedApiEmailIds = new Set();
+
+function trackNotifiedId(key) {
+    if (notifiedApiEmailIds.size > 5000) {
+        const oldest = notifiedApiEmailIds.values().next().value;
+        if (oldest) notifiedApiEmailIds.delete(oldest);
+    }
+    notifiedApiEmailIds.add(key);
+}
+
+async function pollWebMailNotifications() {
+    if (!client || apiPollerRunning) return;
+    apiPollerRunning = true;
+    try {
+        const rows = await queryParams(`SELECT DISTINCT LOWER(TRIM(email)) AS email FROM email_notifier WHERE email IS NOT NULL AND email != ''`);
+        if (!rows || rows.length === 0) return;
+
+        for (const row of rows) {
+            const addr = row.email;
+            if (!addr || !addr.includes('@')) continue;
+
+            try {
+                const inbox = await fetchEmails(addr);
+                if (!Array.isArray(inbox) || inbox.length === 0) continue;
+
+                for (const item of inbox) {
+                    const itemId = item?.id ? String(item.id) : null;
+                    const createdMs = item?.created_at ? new Date(item.created_at).getTime() : 0;
+                    const dedupKey = itemId || `${addr}:${item?.subject || ''}:${createdMs}`;
+                    if (notifiedApiEmailIds.has(dedupKey)) continue;
+
+                    // Prevent re-notifying historical inbox messages from before poller startup
+                    if (createdMs && createdMs < pollerStartMs - 60000) {
+                        trackNotifiedId(dedupKey);
+                        continue;
+                    }
+
+                    const sender = String(item?.sender || 'unknown@unknown').toLowerCase().trim();
+                    if (Array.isArray(ignoreEmails) && ignoreEmails.includes(sender)) {
+                        trackNotifiedId(dedupKey);
+                        continue;
+                    }
+
+                    const existing = await queryParams(
+                        `SELECT 1 FROM emails WHERE LOWER(TRIM(receiver)) = ? AND subject = ? AND time = ? LIMIT 1`,
+                        [addr, item?.subject || '(no subject)', createdMs || Date.now()]
+                    ).catch(() => []);
+                    if (existing && existing.length > 0) {
+                        trackNotifiedId(dedupKey);
+                        continue;
+                    }
+
+                    trackNotifiedId(dedupKey);
+                    const subject = item?.subject || '(no subject)';
+                    const bodyText = item?.body_text || '';
+                    const msgTime = createdMs || Date.now();
+
+                    await storeEmail(addr, sender, subject, bodyText, msgTime);
+                    await sendNotifications(addr, { subject, text: bodyText });
+                }
+            } catch {}
+
+            await new Promise(r => setTimeout(r, 150));
+        }
+    } catch (err) {
+        console.error('[EMAIL] Web Mail poller error:', err.message);
+    } finally {
+        apiPollerRunning = false;
+    }
+}
+
+function startWebMailNotifierPoller(intervalMs = 30000) {
+    if (apiPollerTimer) return;
+    apiPollerTimer = setInterval(() => {
+        pollWebMailNotifications().catch(() => {});
+    }, intervalMs);
+    if (apiPollerTimer.unref) apiPollerTimer.unref();
+    setTimeout(() => pollWebMailNotifications().catch(() => {}), 5000).unref();
 }
 
 let isListening = false;
@@ -220,8 +304,12 @@ function watchForEmail(email, callback, timeout = 120000) {
 }
 
 function shutdown() {
-    console.log('?? Shutting down SMTP server...');
-    smtpServer.close();
+    console.log('Shutting down email handler...');
+    if (apiPollerTimer) {
+        clearInterval(apiPollerTimer);
+        apiPollerTimer = null;
+    }
+    try { smtpServer.close(); } catch {}
 }
 
 module.exports = {

@@ -10,7 +10,7 @@ module.exports = async (client, args, token) => {
     let commands = [];
 
     for (let commandfile of commandsfiles) {
-      const { name, description, options, filePath } = commandfile;
+      const { name, description, options, dm_permission, filePath } = commandfile;
 
       if (!name || typeof name !== "string") {
         console.error(`❌ Command is missing a valid name\n→ File: ${filePath || "Unknown file"}`);
@@ -22,7 +22,14 @@ module.exports = async (client, args, token) => {
         continue;
       }
 
-      let obj = { name, description };
+      const allowDm = dm_permission !== false;
+      let obj = {
+        name,
+        description,
+        dm_permission: allowDm,
+        contexts: allowDm ? [0, 1, 2] : [0],
+        integration_types: allowDm ? [0, 1] : [0]
+      };
       if (Array.isArray(options) && options.length > 0) {
         obj.options = options;
       }

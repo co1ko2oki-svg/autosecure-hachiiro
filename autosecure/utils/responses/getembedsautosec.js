@@ -43,9 +43,12 @@ async function getembedautosec(client, embed, acc, interaction) {
 
                 const ownsMcText = formatOwnedGames(acc);
                 const isNoMc = ownsMcText === "No Minecraft!" || acc?.mc === "No Minecraft!" || acc?.mc === "XBL Failed" || acc?.hasmc === false;
-                const finalUsername = (isNoMc || !acc?.newName || acc?.newName === acc?.gamertag || acc?.newName === "No Minecraft Profile" || acc?.newName === "No Minecraft!")
+                const rawName = (acc?.newName && acc.newName !== "Couldn't find!" && acc.newName !== "Couldn't change!")
+                    ? acc.newName
+                    : acc?.oldName;
+                const finalUsername = (isNoMc || !rawName || rawName === "Couldn't find!" || rawName === "No Minecraft Profile" || rawName === "No Minecraft!")
                     ? "Couldn't find!"
-                    : acc.newName;
+                    : rawName;
 
                 const replacements = {
                     "%UID%": acc.uid || "",  

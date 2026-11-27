@@ -10,7 +10,6 @@ const { setupMemberHandler } = require('./handlers/welcomeHandler.js');
 const { autosecurelogs, initializelogs } = require('../autosecure/utils/embeds/autosecurelogs.js')
 const { initializequarantine } = require('./handlers/quarantineMap.js')
 const { initializeNotificationSystem } = require('./utils/usernotifications.js')
-const { initializeInvoices } = require('./utils/purchase/combined.js')
 const { initializeappealclient } = require("../autosecure/utils/bancheckappeal/appealmsg.js");
 const checkroles = require("./utils/checkroles.js");
 const { setMainBotClient } = require('./handlers/botHandler.js');
@@ -61,7 +60,6 @@ const client = new Client({
 const { registerClient } = require("../autosecure/utils/process/gracefulShutdown");
 registerClient(client);
 
-client.tickets = new Map();
 client.cooldowns = new discord.Collection();
 
 if (tokens && tokens[0] && tokens[0] !== 'LOAD_FROM_ENV') {

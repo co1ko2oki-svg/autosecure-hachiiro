@@ -1,80 +1,62 @@
 const { AttachmentBuilder } = require("discord.js");
-const { queryParams } = require("../../../db/database");
-
-const isOwner = require("../../../db/isOwner");
+const { assertActionOwner } = require("../../utils/security/authz");
 
 module.exports = {
     name: "downloadacc",
     userOnly: true,
     callback: async (client, interaction) => {
         try {
-            let copyTextId = interaction.customId.split("|")[1];
-            const results = await queryParams("SELECT action FROM actions WHERE id = ?", [copyTextId]);
+            const copyTextId = (interaction.customId || "").split("|")[1];
+            const auth = await assertActionOwner(client, interaction, copyTextId, {
+                expectedType: "copyText",
+                requiredChildCols: ["viewaccounts", "admin"]
+            });
 
-            if (!results || results.length === 0) {
+            if (!auth.ok) {
                 return interaction.reply({
-                    content: `No action found for ID: ${copyTextId}`,
-                    ephemeral: true,
+                    content: auth.reason,
+                    ephemeral: true
                 });
             }
 
-            const parts = results[0].action.split("|");
-            let ownerId, newName, mc, capes, recoveryCode, email, secEmail, secretkey, password;
-
+            const parts = auth.parts;
+            let newName, mc, capes, recoveryCode, email, secEmail, secretkey, password, note;
             if (parts.length >= 10) {
-                [, ownerId, newName, mc, capes, recoveryCode, email, secEmail, secretkey, password] = parts;
+                [, , newName, mc, capes, recoveryCode, email, secEmail, secretkey, password, note] = parts;
             } else {
-                [, newName, mc, capes, recoveryCode, email, secEmail, secretkey, password] = parts;
+                [, newName, mc, capes, recoveryCode, email, secEmail, secretkey, password, note] = parts;
             }
 
-            const isUserOwner = await isOwner(interaction.user.id);
-            const isChildBotOwner = client.username && client.username === interaction.user.id;
-            let isAuthorized = isUserOwner || isChildBotOwner || (ownerId && interaction.user.id === ownerId);
+            const capesText = Array.isArray(capes)
+                ? (capes.length > 0 ? capes.join(", ") : "None")
+                : (capes && capes.trim() ? capes : "None");
 
-            if (!isAuthorized) {
-                const targetOwner = ownerId || client.username;
-                if (targetOwner) {
-                    const childPerm = await queryParams(
-                        "SELECT viewaccounts, admin FROM users WHERE user_id = ? AND child = ?",
-                        [targetOwner, interaction.user.id]
-                    );
-                    if (childPerm && childPerm.length > 0 && (childPerm[0].viewaccounts === 1 || childPerm[0].admin === 1)) {
-                        isAuthorized = true;
-                    }
-                }
-            }
-
-            if (!isAuthorized) {
-                return interaction.reply({
-                    content: "You are not authorized to download these credentials.",
-                    ephemeral: true,
-                });
-            }
-
+            const safeName = String(newName || "account").replace(/[^a-zA-Z0-9._-]/g, "_");
             const fileContent =
 `Username: ${newName}
 Owns MC: ${mc}
-Capes: ${Array.isArray(capes) && capes.length > 0 ? capes.join(", ") : "None"}
+Capes: ${capesText}
 Recovery Code: ${recoveryCode}
 Primary Email: ${email}
 Security Email: ${secEmail}
 Secret Key: ${secretkey}
-Password: ${password}`;
+Password: ${password}
+note : ${note || "clean"}`;
 
-            const fileBuffer = Buffer.from(fileContent, 'utf-8');
-            const attachment = new AttachmentBuilder(fileBuffer, { name: `${newName}.txt` });
+            const fileBuffer = Buffer.from(fileContent, "utf-8");
+            const attachment = new AttachmentBuilder(fileBuffer, { name: `${safeName}.txt` });
 
             await interaction.reply({
                 content: `${newName}`,
                 files: [attachment],
-                ephemeral: true,
+                ephemeral: true
             });
         } catch (error) {
             console.error("Error downloading account details:", error);
             return interaction.reply({
                 content: "An error occurred while creating the file.",
-                ephemeral: true,
+                ephemeral: true
             });
         }
-    },
+    }
 };

@@ -288,6 +288,10 @@ async function startserver() {
     const PORT = config.apiPort || 8080;
     const HOST = process.env.API_HOST || config.apiHost || '0.0.0.0';
     
+    server.requestTimeout = 30000;
+    server.headersTimeout = 15000;
+    server.keepAliveTimeout = 15000;
+
     server.on('error', (err) => {
         if (err.code === 'EADDRINUSE') {
             console.log(`Port ${PORT} is already in use. Trying next port...`);

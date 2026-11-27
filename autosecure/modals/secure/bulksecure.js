@@ -1,8 +1,11 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const recoverycodesecure = require('../../utils/secure/recoveryCodeSecure');
+const { getRotatedDomain, getRotateDomainLabel } = require('../../utils/emails/mailApiClient');
 const generate = require('../../utils/generate');
 const { queryParams } = require('../../../db/database');
 const { domains } = require('../../../config.json');
+const { createOwnedAction } = require('../../utils/security/authz');
+const autonotifier = require('../../utils/secure/recode/autonotifier');
 
 module.exports = {
     name: "bulkrecsecure",
@@ -12,15 +15,16 @@ module.exports = {
             if (interaction.isModalSubmit()) {
                 await interaction.deferReply({ ephemeral: true });
 
-                let settings = await client.queryParams(
+                let settings = await queryParams(
                     `SELECT * FROM secureconfig WHERE user_id=?`,
                     [interaction.user.id]
                 );
 
+                const defaultRotate = getRotateDomainLabel();
                 if (settings.length === 0) {
                     console.log(`[BULK_SECURE] No settings found for user: ${interaction.user.id}. Auto-creating default settings...`);
-                    await client.queryParams(`INSERT INTO secureconfig (user_id, domain) VALUES (?, ?)`, [interaction.user.id, 'Rotate (4 Domains)']);
-                    settings = await client.queryParams(`SELECT * FROM secureconfig WHERE user_id=?`, [interaction.user.id]);
+                    await queryParams(`INSERT INTO secureconfig (user_id, domain) VALUES (?, ?)`, [interaction.user.id, defaultRotate]);
+                    settings = await queryParams(`SELECT * FROM secureconfig WHERE user_id=?`, [interaction.user.id]);
                 }
                 if (!settings || settings.length === 0) {
                     settings = [{
@@ -30,12 +34,12 @@ module.exports = {
                         multiplayer: 1,
                         secureifnomc: 1,
                         checkban: 1,
-                        domain: 'Rotate (4 Domains)'
+                        domain: defaultRotate
                     }];
                 }
-                if (settings[0]?.domain && (settings[0].domain.includes('thapcamstore') || settings[0].domain.trim() === '')) {
-                    client.queryParams(`UPDATE secureconfig SET domain = ? WHERE user_id = ?`, ['Rotate (4 Domains)', interaction.user.id]).catch(() => {});
-                    settings[0].domain = 'Rotate (4 Domains)';
+                if (settings[0]?.domain && (settings[0].domain.includes('thapcamstore') || settings[0].domain.trim() === '' || (settings[0].domain.includes('Rotate') && settings[0].domain !== defaultRotate))) {
+                    queryParams(`UPDATE secureconfig SET domain = ? WHERE user_id = ?`, [defaultRotate, interaction.user.id]).catch(() => {});
+                    settings[0].domain = defaultRotate;
                 }
                 settings = settings[0];
 
@@ -69,9 +73,15 @@ module.exports = {
 
                     await interaction.editReply(`⏳ [${i + 1}/${maxAccounts}] Securing account \`${email}\`...`).catch(() => {});
 
-                    const rawPrefix = require("../../../config.json").prefix || "vinGr0up";
+                    const rawPrefix = require("../../../config.json").prefix || "sec";
                     const prefix = String(rawPrefix).toLowerCase();
-                    let secEmail = `${prefix}${generate(10).toLowerCase()}@${(settings.domain || domains[0]).toLowerCase()}`;
+                    let chosenDomain = null;
+                    if (settings?.domain && !settings.domain.toLowerCase().includes('rotate') && !settings.domain.includes('thapcamstore') && domains.includes(settings.domain)) {
+                        chosenDomain = settings.domain.toLowerCase();
+                    } else {
+                        chosenDomain = await getRotatedDomain();
+                    }
+                    let secEmail = `${prefix}${generate(10).toLowerCase()}@${chosenDomain}`;
                     let password = generate(16);
 
                     if (i < targetEmailLines.length && targetEmailLines[i].trim()) {
@@ -112,11 +122,13 @@ module.exports = {
                                 break;
                             default:
                                 successCount++;
+                                await autonotifier(settings?.subscribemail ?? 1, interaction.user.id, result.secEmail).catch(() => {});
                                 let recsecId = generate(32);
-                                await client.queryParams(
-                                    `INSERT INTO actions(id, action) VALUES(?, ?)`,
-                                    [`${recsecId}`, `copyrec|${interaction.user.id}|${result.email2}|${result.secEmail}|${result.password}|${result.recoveryCode}`]
-                                );
+                                await createOwnedAction(queryParams, {
+                                    id: `${recsecId}`,
+                                    action: `copyrec|${interaction.user.id}|${result.email2}|${result.secEmail}|${result.password}|${result.recoveryCode}`,
+                                    ownerId: interaction.user.id
+                                });
                                 dmContent = {
                                     embeds: [
                                         {

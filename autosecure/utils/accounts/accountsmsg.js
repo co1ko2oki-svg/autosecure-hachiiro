@@ -3,6 +3,8 @@ const { queryParams } = require("../../../db/database");
 const { footer } = require("../../../config.json");
 const isOwner = require("../../../db/isOwner");
 const generate = require("../generate");
+const { buildAccountNote } = require("./buildAccountNote");
+const { createOwnedAction } = require("../security/authz");
 const short = require("short-number");
 
 module.exports = async (id, current, uid = null) => {
@@ -340,11 +342,22 @@ module.exports = async (id, current, uid = null) => {
         }
     }
 
+    const extraNoteRows = await queryParams(
+        `SELECT family, leftfamily, baninfo FROM extrainformation WHERE uid = ?`,
+        [currentAccount.uid]
+    ).catch(() => []);
+    const noteText = buildAccountNote({
+        extra: extraNoteRows?.[0] || null,
+        mc: currentAccount.ownsmc,
+        secretkey: currentAccount.secretkey
+    });
+
     let copyTextId = generate(32);
-    await queryParams(
-        "INSERT INTO actions(id, action) VALUES(?, ?)",
-        [copyTextId, `copyText|${id}|${currentAccount.username}|${currentAccount.ownsmc}|${capesDisplay}|${currentAccount.recoverycode}|${currentAccount.email}|${currentAccount.secemail}|${currentAccount.secretkey}|${currentAccount.password}`]
-    );
+    await createOwnedAction(queryParams, {
+        id: copyTextId,
+        action: `copyText|${id}|${currentAccount.username}|${currentAccount.ownsmc}|${capesDisplay}|${currentAccount.recoverycode}|${currentAccount.email}|${currentAccount.secemail}|${currentAccount.secretkey}|${currentAccount.password}|${noteText}`,
+        ownerId: id
+    });
 
     const sortingLabels = {
         time_desc: "Time (new first)",

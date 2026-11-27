@@ -1,83 +1,15 @@
-const mineflayer = require('mineflayer');
+const mc = require('minecraft-protocol');
 const { SocksClient } = require('socks');
 const fetch = require('node-fetch');
-const fs = require('fs');
-const path = require('path');
-const axios = require("axios");
+const axios = require('axios');
 const config = require('../../../configLoader');
 
-// Fixed BUG #5: Previously overrode console.log/warn/process.emitWarning GLOBALLY,
-// which silently swallowed ALL logs containing 'deprecated' or 'mojang auth' across the entire app.
-// Now uses a scoped flag that is only active during mineflayer bot creation.
-let _suppressMineflayerWarnings = false;
-
-const originalConsoleWarn = console.warn;
-const originalProcessEmitWarning = process.emitWarning;
-
-console.warn = function(...args) {
-    if (_suppressMineflayerWarnings) {
-        const message = args.join(' ');
-        if (message.includes('[deprecated]') || message.includes('mojang auth') || 
-            message.includes('https://help.minecraft.net/hc/en-us/articles/')) {
-            return;
-        }
-    }
-    originalConsoleWarn.apply(console, args);
-};
-
-process.emitWarning = function(warning, ...args) {
-    if (_suppressMineflayerWarnings && typeof warning === 'string' && 
-        (warning.includes('[deprecated]') || warning.includes('mojang auth'))) {
-        return;
-    }
-    originalProcessEmitWarning.apply(process, [warning, ...args]);
-};
-
-function withSuppressedWarnings(fn) {
-    _suppressMineflayerWarnings = true;
-    try {
-        return fn();
-    } finally {
-        _suppressMineflayerWarnings = false;
-    }
-}
-
-let proxies = [];
-
-try {
-    if (config.useproxy === true || config.useproxy === "true") {
-        if (Array.isArray(config.socksproxy) && config.socksproxy.length > 0) {
-            proxies = config.socksproxy
-                .filter(proxyStr => typeof proxyStr === 'string' && proxyStr.trim() && proxyStr !== 'LOAD_FROM_ENV' && proxyStr.includes(':'))
-                .map(proxyStr => {
-                    const [ip, port, username, password] = proxyStr.split(':');
-                    return { ip, port: parseInt(port, 10), username, password };
-                });
-        } else if (typeof config.socksproxy === 'string' && config.socksproxy && config.socksproxy !== 'LOAD_FROM_ENV' && config.socksproxy.includes(':')) {
-            const [ip, port, username, password] = config.socksproxy.split(':');
-            proxies = [{ ip, port: parseInt(port, 10), username, password }];
-        }
-    }
-
-    if (proxies.length === 0) {
-        console.log('[BANCHECK] No SOCKS proxy configured, direct connection will be attempted if allowed');
-    } else {
-        console.log(`[BANCHECK] Loaded ${proxies.length} SOCKS proxies from config.json`);
-    }
-} catch (err) {
-    console.error('[BANCHECK] Error loading proxies:', err.message);
-}
-
-let currentProxyIndex = 0;
-
-function getNextProxy() {
-    if (proxies.length === 0) {
-        return null;
-    }
-    const proxy = proxies[currentProxyIndex];
-    currentProxyIndex = (currentProxyIndex + 1) % proxies.length;
-    return proxy;
-}
+const BAN_STATUSES = Object.freeze({
+    BANNED: 'BANNED',
+    NOT_BANNED: 'NOT_BANNED',
+    UNKNOWN: 'UNKNOWN',
+    ERROR: 'ERROR'
+});
 
 const SERVERS = {
     hypixel: {
@@ -85,70 +17,158 @@ const SERVERS = {
         name: 'Hypixel',
         host: 'mc.hypixel.net',
         port: 25565,
-        version: '1.8.9'
+        version: '1.8.9',
+        banMarkers: [
+            'banned from this server',
+            'permanently blocked from this server',
+            'suspicious activity has been detected',
+            'security alert',
+            'unfair game advantages',
+            'watchdog cheat detection',
+            'hypixel.net/appeal',
+            'sharing your ban id',
+            "your account's security appeal was processed"
+        ],
+        versionErrorHint: 'Server requires a different Minecraft version'
     },
     donut: {
         id: 'donut',
         name: 'DonutSMP',
         host: 'donutsmp.net',
         port: 25565,
-        version: '1.21.4'
+        version: '1.21.4',
+        banMarkers: [
+            'banned from donutsmp',
+            'support.donutsmp.net'
+        ],
+        versionErrorHint: 'Server requires a newer Minecraft version (1.21.x)'
     },
     mcpvp: {
         id: 'mcpvp',
         name: 'MCPVP',
         host: 'mc.mcpvp.club',
         port: 25565,
-        version: '1.21.4'
+        version: '1.21.4',
+        banMarkers: [
+            'banned from mcpvp',
+            'mcpvp.club/appeal'
+        ],
+        versionErrorHint: 'Server requires Minecraft 1.21.x'
     }
 };
 
-async function checkIfUserIsOnline(uuid) {
-    try {
-        const response = await axios({
-            method: "GET",
-            url: `https://hypixel.paniek.de/player/${uuid}/status`,
-            timeout: 3000
-        });
-        return response?.data?.status?.online === true;
-    } catch (error) {
-        return false;
+// Load SOCKS5 proxy pool from config
+let proxies = [];
+try {
+    if (config.useproxy === true || config.useproxy === 'true') {
+        const rawList = Array.isArray(config.socksproxy)
+            ? config.socksproxy
+            : (typeof config.socksproxy === 'string' ? [config.socksproxy] : []);
+        proxies = rawList
+            .filter(p => typeof p === 'string' && p.trim() && p !== 'LOAD_FROM_ENV' && p.includes(':'))
+            .map(p => {
+                const [ip, port, username, password] = p.trim().split(':');
+                return { ip, port: parseInt(port, 10), username, password };
+            })
+            .filter(p => p.ip && !Number.isNaN(p.port));
     }
+    if (proxies.length === 0) {
+        console.log('[BANCHECK] No SOCKS proxy configured, direct connection will be attempted if allowed');
+    } else {
+        console.log(`[BANCHECK] Loaded ${proxies.length} SOCKS proxies from config`);
+    }
+} catch (err) {
+    console.error('[BANCHECK] Error loading proxies:', err.message);
+}
+
+let currentProxyIndex = 0;
+
+// Short-lived result cache (60s) & in-flight deduplication to avoid Mojang/server throttling
+const RESULT_CACHE_TTL_MS = 60 * 1000;
+const banResultCache = new Map();
+const inFlightChecks = new Map();
+
+function getCachedBanResult(cacheKey) {
+    const entry = banResultCache.get(cacheKey);
+    if (entry && entry.expiresAt > Date.now()) {
+        return entry.value;
+    }
+    banResultCache.delete(cacheKey);
+    return null;
+}
+
+function setCachedBanResult(cacheKey, value) {
+    if (!value || value.status === BAN_STATUSES.ERROR) return;
+    if (banResultCache.size > 500) {
+        const firstKey = banResultCache.keys().next().value;
+        if (firstKey) banResultCache.delete(firstKey);
+    }
+    banResultCache.set(cacheKey, {
+        value,
+        expiresAt: Date.now() + RESULT_CACHE_TTL_MS
+    });
 }
 
 function parseBanTime(timeStr) {
+    if (!timeStr || typeof timeStr !== 'string') return null;
     let seconds = 0;
-    const matches = timeStr.match(/\d+[dhms]/g) || [];
-
-    matches.forEach(match => {
-        const value = parseInt(match);
-        switch(match.slice(-1)) {
-            case 'd': seconds += value * 86400; break;
-            case 'h': seconds += value * 3600; break;
-            case 'm': seconds += value * 60; break;
-            case 's': seconds += value; break;
-        }
-    });
-
+    const matches = timeStr.match(/\d+\s*(?:w|d|h|m|s)\b/gi) || [];
+    for (const match of matches) {
+        const num = parseInt(match, 10);
+        if (Number.isNaN(num) || num <= 0) continue;
+        const unit = match.trim().slice(-1).toLowerCase();
+        if (unit === 'w') seconds += num * 604800;
+        else if (unit === 'd') seconds += num * 86400;
+        else if (unit === 'h') seconds += num * 3600;
+        else if (unit === 'm') seconds += num * 60;
+        else if (unit === 's') seconds += num;
+    }
     return seconds > 0 ? Math.floor(Date.now() / 1000) + seconds : null;
+}
+
+function extractDurationFromText(fullText) {
+    if (!fullText) return null;
+    const contextMatch = fullText.match(
+        /(?:expires?\s+in|time\s+remaining|remaining|duration|unbanned?\s+in|time\s+left|for)\s*:?\s*((?:\d+\s*[wdhms]\b[\s,]*)+)/i
+    );
+    if (contextMatch?.[1]) {
+        const parsed = parseBanTime(contextMatch[1]);
+        if (parsed) return parsed;
+    }
+    const standaloneMatch = fullText.match(/(?:^|\s)((?:\d+\s*[wdhms]\b[\s,]*)+)/i);
+    if (standaloneMatch?.[1]) {
+        return parseBanTime(standaloneMatch[1]);
+    }
+    return null;
 }
 
 function getBanId(text) {
     if (!text) return null;
-    const fullText = text.toLowerCase();
-    let banIdMatch = fullText.match(/ban id:\s*(#[a-z0-9]+)/i);
-    if (!banIdMatch) banIdMatch = fullText.match(/block id:\s*(#[a-z0-9]+)/i);
-    if (!banIdMatch) banIdMatch = fullText.match(/punishment id:\s*(#[a-z0-9]+)/i);
-    if (!banIdMatch) banIdMatch = fullText.match(/(?:ban|block|punishment)\s*id:\s*([a-z0-9]+)/i);
-    if (!banIdMatch) banIdMatch = fullText.match(/#([a-z0-9]{4,16})\b/i);
-    return banIdMatch ? (banIdMatch[1].startsWith('#') ? banIdMatch[1].toUpperCase() : `#${banIdMatch[1].toUpperCase()}`) : null;
+    const str = String(text);
+    const patterns = [
+        /(?:ban|block|punishment|appeal)\s*id\s*:?\s*(#[a-z0-9]+)/i,
+        /(?:ban|block|punishment|appeal)\s*id\s*:?\s*([a-z0-9]{4,16})/i,
+        /#([a-z0-9]{6,16})\b/i
+    ];
+    for (const pat of patterns) {
+        const m = str.match(pat);
+        if (m?.[1]) {
+            const val = m[1].toUpperCase();
+            return val.startsWith('#') ? val : `#${val}`;
+        }
+    }
+    return null;
 }
 
+/**
+ * Recursively extracts plain text from Minecraft chat JSON, legacy strings,
+ * and 1.20.3+ NBT text component compounds/lists without leaking NBT type labels.
+ */
 function extractKickText(reason) {
     if (!reason) return '';
 
     if (Array.isArray(reason)) {
-        return reason.map(extractKickText).filter(Boolean).join(' ').trim();
+        return reason.map(extractKickText).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
     }
 
     if (typeof reason === 'string') {
@@ -157,9 +177,9 @@ function extractKickText(reason) {
             if (typeof parsed !== 'string') {
                 return extractKickText(parsed);
             }
-            return parsed.replace(/§[0-9a-fk-or]/gi, '').trim();
+            return parsed.replace(/§[0-9a-fk-or]/gi, '').replace(/\s+/g, ' ').trim();
         } catch {
-            return reason.replace(/§[0-9a-fk-or]/gi, '').trim();
+            return reason.replace(/§[0-9a-fk-or]/gi, '').replace(/\s+/g, ' ').trim();
         }
     }
 
@@ -167,504 +187,338 @@ function extractKickText(reason) {
         return String(reason).replace(/§[0-9a-fk-or]/gi, '').trim();
     }
 
-    let text = '';
-
-    if (typeof reason.text === 'string') {
-        text += reason.text;
-    } else if (reason.text && typeof reason.text === 'object') {
-        text += extractKickText(reason.text);
+    // Unwrap prismarine-nbt tagged nodes cleanly ({ type: 'string'|'compound'|'list', value: ... })
+    if (typeof reason.type === 'string' && Object.prototype.hasOwnProperty.call(reason, 'value')) {
+        return extractKickText(reason.value);
     }
 
-    if (reason.value) {
-        text += ' ' + extractKickText(reason.value);
+    const parts = [];
+    if (reason.text !== undefined) {
+        const t = extractKickText(reason.text);
+        if (t) parts.push(t);
+    }
+    if (reason.value !== undefined) {
+        const v = extractKickText(reason.value);
+        if (v) parts.push(v);
+    }
+    if (reason.extra !== undefined) {
+        const e = extractKickText(reason.extra);
+        if (e) parts.push(e);
+    }
+    if (reason.with !== undefined) {
+        const w = extractKickText(reason.with);
+        if (w) parts.push(w);
+    }
+    if (reason.translate !== undefined && typeof reason.translate === 'string') {
+        parts.push(reason.translate);
     }
 
-    if (Array.isArray(reason.extra)) {
-        for (const item of reason.extra) {
-            text += ' ' + extractKickText(item);
+    return parts.join(' ').replace(/§[0-9a-fk-or]/gi, '').replace(/\s+/g, ' ').trim();
+}
+
+function classifyBanReason(serverKey, rawText, fullText) {
+    if (serverKey === 'hypixel') {
+        if (fullText.includes('suspicious activity') || fullText.includes('security alert')) return 'security';
+        if (fullText.includes('unfair game advantages') || fullText.includes('cheating') || fullText.includes('watchdog')) return 'cheating';
+        if (fullText.includes('boosting detected')) return 'sbboosting';
+        if (fullText.includes('boosting')) return 'boosting';
+        if (fullText.includes('chat infraction')) return 'chat';
+        if (fullText.includes('teaming')) return 'teaming';
+        if (fullText.includes('recovery phase') || fullText.includes('security appeal was processed')) return 'already appealed';
+        if (fullText.includes('botting') || fullText.includes('automated')) return 'botting';
+        const match = rawText.match(/reason:\s*([^\n\r.]+)/i);
+        return match ? match[1].trim() : 'banned';
+    }
+
+    if (fullText.includes('botting') || fullText.includes('automated')) return 'Botting / Automated Access';
+    if (fullText.includes('cheat') || fullText.includes('unfair') || fullText.includes('killaura') || fullText.includes('fly')) return 'Cheating / Unfair Advantage';
+    if (fullText.includes('x-ray') || fullText.includes('xray')) return 'X-Ray';
+    if (fullText.includes('irl trading') || fullText.includes('rwt') || fullText.includes('cross trading')) return 'IRL Trading';
+    if (fullText.includes('ban evasion') || fullText.includes('evading') || fullText.includes('alt')) return 'Ban Evasion / Alt Account';
+    if (fullText.includes('combat log') || fullText.includes('combatlogging')) return 'Combat Logging';
+    if (fullText.includes('toxicity') || fullText.includes('chat') || fullText.includes('harassment')) return 'Chat Infraction / Toxicity';
+    if (fullText.includes('security') || fullText.includes('compromised')) return 'Security / Compromised Account';
+
+    const reasonMatch = rawText.match(/reason:\s*([^\n\r.]+)/i);
+    if (reasonMatch) return reasonMatch[1].trim();
+    return serverKey === 'donut' ? 'DonutSMP Ban' : 'MCPVP Ban';
+}
+
+function parseServerKickReason(serverKey, reason, profile) {
+    const srv = SERVERS[serverKey] || SERVERS.hypixel;
+    try {
+        const rawText = extractKickText(reason);
+        const fullText = rawText.toLowerCase();
+
+        // 1. Invalid session / auth failure
+        if (
+            fullText.includes('failed to authenticate') ||
+            fullText.includes('invalid session') ||
+            fullText.includes('invalid token') ||
+            fullText.includes('not logged into') ||
+            fullText.includes('not logged in') ||
+            fullText.includes('failed to verify username')
+        ) {
+            return {
+                status: BAN_STATUSES.UNKNOWN,
+                server: srv.id,
+                serverName: srv.name,
+                banId: null,
+                banReason: 'Invalid SSID - authentication failed',
+                unbanTime: null,
+                ban: `Couldn't check ban:`,
+                username: profile?.name || null,
+                uuid: profile?.id || null
+            };
         }
-    }
 
-    if (Array.isArray(reason.with)) {
-        for (const item of reason.with) {
-            text += ' ' + extractKickText(item);
+        // 2. Client/server protocol version mismatch
+        if (
+            fullText.includes('outdated client') ||
+            fullText.includes('outdated server') ||
+            fullText.includes('use a minecraft version') ||
+            fullText.includes('version which is no longer supported') ||
+            fullText.includes('please use at least') ||
+            fullText.includes('multiplayer.disconnect.outdated_') ||
+            fullText.includes('multiplayer.disconnect.incompatible')
+        ) {
+            return {
+                status: BAN_STATUSES.ERROR,
+                server: srv.id,
+                serverName: srv.name,
+                banId: null,
+                banReason: srv.versionErrorHint,
+                unbanTime: null,
+                ban: `Couldn't check ban:`,
+                username: profile?.name || null,
+                uuid: profile?.id || null
+            };
         }
-    }
 
-    if (reason.translate) {
-        text += ' ' + reason.translate;
-    }
+        // 3. Proxy / VPN / Firewall block (must NOT be misclassified as permanent ban)
+        if (
+            fullText.includes('vpn') ||
+            fullText.includes('proxy detected') ||
+            fullText.includes('using a proxy') ||
+            fullText.includes('blocked your connection') ||
+            fullText.includes('connection blocked') ||
+            fullText.includes('cloudflare') ||
+            fullText.includes('tcpshield') ||
+            fullText.includes('not allowed from this ip')
+        ) {
+            return {
+                status: BAN_STATUSES.ERROR,
+                server: srv.id,
+                serverName: srv.name,
+                banId: null,
+                banReason: 'Connection blocked by server VPN/proxy filter',
+                unbanTime: null,
+                ban: `Couldn't check ban:`,
+                username: profile?.name || null,
+                uuid: profile?.id || null
+            };
+        }
 
-    return text.replace(/§[0-9a-fk-or]/gi, '').replace(/\s+/g, ' ').trim();
+        // 4. Online conflict
+        if (
+            fullText.includes('you logged in from another location') ||
+            fullText.includes('already connected') ||
+            fullText.includes('already playing') ||
+            fullText.includes('already on this server')
+        ) {
+            return {
+                status: BAN_STATUSES.UNKNOWN,
+                server: srv.id,
+                serverName: srv.name,
+                banId: null,
+                banReason: 'online',
+                unbanTime: null,
+                ban: `Couldn't check ban:`,
+                username: profile?.name || null,
+                uuid: profile?.id || null
+            };
+        }
+
+        // 5. Explicit server ban detection
+        const banId = getBanId(rawText);
+        const hasGenericBanMarker =
+            fullText.includes('you are banned') ||
+            fullText.includes('permanently banned') ||
+            fullText.includes('temporarily banned') ||
+            fullText.includes('punishment id') ||
+            fullText.includes('blacklisted') ||
+            fullText.includes('suspended') ||
+            (fullText.includes('ban') && !fullText.includes('banner') && !fullText.includes('unban')) ||
+            (fullText.includes('punishment') && !fullText.includes('nopunishment')) ||
+            fullText.includes('appeals') ||
+            Boolean(banId) ||
+            srv.banMarkers.some(marker => fullText.includes(marker));
+
+        if (hasGenericBanMarker) {
+            let unbanTime = extractDurationFromText(fullText);
+            if (
+                fullText.includes('permanent') ||
+                fullText.includes('permanently') ||
+                fullText.includes('never') ||
+                fullText.includes('blacklist') ||
+                fullText.includes('permanently blocked from this server')
+            ) {
+                unbanTime = 'never';
+            }
+
+            const banReason = classifyBanReason(srv.id, rawText, fullText);
+            return {
+                status: BAN_STATUSES.BANNED,
+                server: srv.id,
+                serverName: srv.name,
+                banId,
+                banReason,
+                unbanTime,
+                ban: true,
+                username: profile?.name || null,
+                uuid: profile?.id || null,
+                banTimeFormatted: unbanTime === 'never'
+                    ? 'Permanent'
+                    : (unbanTime ? new Date(unbanTime * 1000).toLocaleString() : 'Unknown duration')
+            };
+        }
+
+        // 6. Whitelist / server full / maintenance means account itself is NOT banned
+        if (fullText.includes('whitelist') || fullText.includes('server is full') || fullText.includes('maintenance')) {
+            return {
+                status: BAN_STATUSES.NOT_BANNED,
+                server: srv.id,
+                serverName: srv.name,
+                banId: null,
+                banReason: fullText.includes('whitelist') ? 'whitelisted' : (fullText.includes('maintenance') ? 'maintenance' : 'server_full'),
+                unbanTime: null,
+                ban: false,
+                username: profile?.name || null,
+                uuid: profile?.id || null
+            };
+        }
+
+        // 7. Ambiguous kick -> fail safe as UNKNOWN/Couldn't check rather than false Unbanned or false Ban
+        return {
+            status: BAN_STATUSES.ERROR,
+            server: srv.id,
+            serverName: srv.name,
+            banId: null,
+            banReason: rawText ? rawText.slice(0, 120) : 'Unexpected kick from server',
+            unbanTime: null,
+            ban: `Couldn't check ban:`,
+            username: profile?.name || null,
+            uuid: profile?.id || null
+        };
+    } catch {
+        return {
+            status: BAN_STATUSES.ERROR,
+            server: srv.id,
+            serverName: srv.name,
+            banId: null,
+            banReason: 'error',
+            unbanTime: null,
+            ban: `Couldn't check ban:`,
+            username: profile?.name || null,
+            uuid: profile?.id || null
+        };
+    }
 }
 
 function parseHypixelBanReason(reason, profile) {
-    try {
-        const rawText = extractKickText(reason);
-        const fullText = rawText.toLowerCase();
-
-        if (fullText.includes('failed to authenticate') || fullText.includes('invalid session') || fullText.includes('invalid token') || fullText.includes('not logged into')) {
-            return {
-                server: 'hypixel',
-                serverName: 'Hypixel',
-                banId: null,
-                banReason: 'Invalid SSID - authentication failed',
-                unbanTime: null,
-                ban: `Couldn't check ban:`,
-                username: profile?.name || null,
-                uuid: profile?.id || null
-            };
-        }
-
-        if (fullText.includes('outdated client') || fullText.includes('outdated server') || fullText.includes('use a minecraft version') || fullText.includes('version which is no longer supported')) {
-            return {
-                server: 'hypixel',
-                serverName: 'Hypixel',
-                banId: null,
-                banReason: 'Server requires a different Minecraft version',
-                unbanTime: null,
-                ban: `Couldn't check ban:`,
-                username: profile?.name || null,
-                uuid: profile?.id || null
-            };
-        }
-
-        const banId = getBanId(fullText);
-        const isBanned = fullText.includes('banned from this server') ||
-                         fullText.includes('permanently banned') ||
-                         fullText.includes('temporarily banned') ||
-                         fullText.includes('you are banned') ||
-                         fullText.includes('suspicious activity has been detected') ||
-                         fullText.includes('security alert') ||
-                         fullText.includes('unfair game advantages') ||
-                         fullText.includes('watchdog cheat detection') ||
-                         fullText.includes('hypixel.net/appeal') ||
-                         fullText.includes('sharing your ban id') ||
-                         fullText.includes("your account's security appeal was processed") ||
-                         (fullText.includes('ban') && !fullText.includes('banner')) ||
-                         (fullText.includes('punishment') && !fullText.includes('nopunishment')) ||
-                         fullText.includes('blocked') ||
-                         !!banId;
-
-        if (isBanned) {
-            let banReason = 'unknown';
-            let unbanTime = null;
-
-            const timeMatch = fullText.match(/(\d+[dhms]\s*)+/);
-            if (timeMatch) {
-                unbanTime = parseBanTime(timeMatch[0]);
-            }
-
-            if (fullText.includes('blocked') || fullText.includes('permanent') || fullText.includes('permanently') || fullText.includes('never')) {
-                unbanTime = 'never';
-            }
-
-            if (fullText.includes('suspicious activity') || fullText.includes('security alert')) {
-                banReason = 'security';
-            } else if (fullText.includes('unfair game advantages') || fullText.includes('cheating')) {
-                banReason = 'cheating';
-            } else if (fullText.includes('boosting detected')) {
-                banReason = 'sbboosting';
-            } else if (fullText.includes('boosting to') || fullText.includes('boosting')) {
-                banReason = 'boosting';
-            } else if (fullText.includes('extreme chat infraction') || fullText.includes('chat infraction')) {
-                banReason = 'chat';
-            } else if (fullText.includes('teaming') || fullText.includes('cross teaming')) {
-                banReason = 'teaming';
-            } else if (fullText.includes("recovery phase") || fullText.includes("security appeal was processed")) {
-                banReason = 'already appealed';
-            } else if (fullText.includes('botting') || fullText.includes('automated')) {
-                banReason = 'botting';
-            } else {
-                const reasonMatch = rawText.match(/reason:\s*([^\n\r.]+)/i);
-                if (reasonMatch) {
-                    banReason = reasonMatch[1].trim();
-                } else {
-                    banReason = 'banned';
-                }
-            }
-
-            return {
-                server: 'hypixel',
-                serverName: 'Hypixel',
-                banId,
-                banReason,
-                unbanTime,
-                ban: true,
-                username: profile?.name || null,
-                uuid: profile?.id || null,
-                banTimeFormatted: unbanTime === 'never' ?
-                    'Permanent' :
-                    (unbanTime ? new Date(unbanTime * 1000).toLocaleString() : 'Unknown duration')
-            };
-        }
-
-        if (fullText.includes('you logged in from another location') || fullText.includes('already connected') || fullText.includes('already playing')) {
-            return {
-                server: 'hypixel',
-                serverName: 'Hypixel',
-                banId: null,
-                banReason: 'online',
-                unbanTime: null,
-                ban: `Couldn't check ban:`,
-                username: profile?.name || null,
-                uuid: profile?.id || null
-            };
-        }
-
-        if (fullText.includes('whitelist') || fullText.includes('maintenance')) {
-            return {
-                server: 'hypixel',
-                serverName: 'Hypixel',
-                banId: null,
-                banReason: fullText.includes('whitelist') ? 'whitelisted' : 'maintenance',
-                unbanTime: null,
-                ban: false,
-                username: profile?.name || null,
-                uuid: profile?.id || null
-            };
-        }
-
-        // Unexpected kick - do not falsely report Clean when connection dropped or kick reason is ambiguous
-        return {
-            server: 'hypixel',
-            serverName: 'Hypixel',
-            banId: null,
-            banReason: rawText || 'Unexpected kick from server',
-            unbanTime: null,
-            ban: `Couldn't check ban:`,
-            username: profile?.name || null,
-            uuid: profile?.id || null
-        };
-    } catch (e) {
-        return {
-            server: 'hypixel',
-            serverName: 'Hypixel',
-            banId: null,
-            banReason: 'error',
-            unbanTime: null,
-            ban: `Couldn't check ban:`,
-            username: profile?.name || null,
-            uuid: profile?.id || null
-        };
-    }
+    return parseServerKickReason('hypixel', reason, profile);
 }
-
 function parseDonutBanReason(reason, profile) {
-    try {
-        const rawText = extractKickText(reason);
-        const fullText = rawText.toLowerCase();
-
-        if (fullText.includes('failed to authenticate') || fullText.includes('invalid session') || fullText.includes('invalid token') || fullText.includes('not logged into your minecraft account') || fullText.includes('not logged into') || fullText.includes('not logged in')) {
-            return {
-                server: 'donut',
-                serverName: 'DonutSMP',
-                banId: null,
-                banReason: 'Invalid SSID - authentication failed',
-                unbanTime: null,
-                ban: `Couldn't check ban:`,
-                username: profile?.name || null,
-                uuid: profile?.id || null
-            };
-        }
-
-        if (fullText.includes('outdated client') || fullText.includes('outdated server') || fullText.includes('use a minecraft version') || fullText.includes('version which is no longer supported') || fullText.includes('please use at least')) {
-            return {
-                server: 'donut',
-                serverName: 'DonutSMP',
-                banId: null,
-                banReason: 'Server requires a newer Minecraft version (use 1.21.x)',
-                unbanTime: null,
-                ban: `Couldn't check ban:`,
-                username: profile?.name || null,
-                uuid: profile?.id || null
-            };
-        }
-
-        const banId = getBanId(fullText) || (fullText.match(/punishment id:\s*([#a-z0-9]+)/i)?.[1] || null);
-        const timeMatch = fullText.match(/(\d+[dhms]\s*)+/);
-        const isBanned = fullText.includes('banned from donutsmp') ||
-                         fullText.includes('you are banned') ||
-                         fullText.includes('permanently banned') ||
-                         fullText.includes('temporarily banned') ||
-                         fullText.includes('punishment id') ||
-                         fullText.includes('support.donutsmp.net') ||
-                         fullText.includes('blacklisted') ||
-                         fullText.includes('suspended') ||
-                         (fullText.includes('ban') && !fullText.includes('banner')) ||
-                         (fullText.includes('punishment') && !fullText.includes('nopunishment')) ||
-                         fullText.includes('appeals') ||
-                         (timeMatch && (fullText.includes('expire') || fullText.includes('duration') || fullText.includes('remaining'))) ||
-                         !!banId;
-
-        if (isBanned) {
-            let unbanTime = null;
-
-            if (timeMatch) {
-                unbanTime = parseBanTime(timeMatch[0]);
-            }
-
-            if (fullText.includes('permanent') || fullText.includes('permanently') || fullText.includes('never') || fullText.includes('blacklist')) {
-                unbanTime = 'never';
-            }
-
-            let banReason = 'DonutSMP Ban';
-            if (fullText.includes('botting') || fullText.includes('automated')) {
-                banReason = 'Botting / Automated Access';
-            } else if (fullText.includes('cheat') || fullText.includes('unfair') || fullText.includes('killaura') || fullText.includes('fly')) {
-                banReason = 'Cheating / Unfair Advantage';
-            } else if (fullText.includes('x-ray') || fullText.includes('xray')) {
-                banReason = 'X-Ray';
-            } else if (fullText.includes('irl trading') || fullText.includes('rwt') || fullText.includes('cross trading')) {
-                banReason = 'IRL Trading';
-            } else if (fullText.includes('alt') || fullText.includes('evading') || fullText.includes('ban evasion')) {
-                banReason = 'Ban Evasion / Alt Account';
-            } else if (fullText.includes('combat log') || fullText.includes('combatlogging')) {
-                banReason = 'Combat Logging';
-            } else if (fullText.includes('toxicity') || fullText.includes('chat') || fullText.includes('harassment')) {
-                banReason = 'Chat Infraction / Toxicity';
-            } else if (fullText.includes('security') || fullText.includes('compromised')) {
-                banReason = 'Security / Compromised Account';
-            } else {
-                const reasonMatch = rawText.match(/reason:\s*([^\n\r.]+)/i);
-                if (reasonMatch) {
-                    banReason = reasonMatch[1].trim();
-                }
-            }
-
-            return {
-                server: 'donut',
-                serverName: 'DonutSMP',
-                banId,
-                banReason,
-                unbanTime,
-                ban: true,
-                username: profile?.name || null,
-                uuid: profile?.id || null,
-                banTimeFormatted: unbanTime === 'never' ?
-                    'Permanent' :
-                    (unbanTime ? new Date(unbanTime * 1000).toLocaleString() : 'Unknown duration')
-            };
-        }
-
-        if (fullText.includes('you logged in from another location') || fullText.includes('already connected') || fullText.includes('already playing') || fullText.includes('you are already on this server')) {
-            return {
-                server: 'donut',
-                serverName: 'DonutSMP',
-                banId: null,
-                banReason: 'online',
-                unbanTime: null,
-                ban: `Couldn't check ban:`,
-                username: profile?.name || null,
-                uuid: profile?.id || null
-            };
-        }
-
-        if (fullText.includes('whitelist') || fullText.includes('server is full') || fullText.includes('maintenance')) {
-            return {
-                server: 'donut',
-                serverName: 'DonutSMP',
-                banId: null,
-                banReason: fullText.includes('whitelist') ? 'whitelisted' : 'server_full',
-                unbanTime: null,
-                ban: false,
-                username: profile?.name || null,
-                uuid: profile?.id || null
-            };
-        }
-
-        return {
-            server: 'donut',
-            serverName: 'DonutSMP',
-            banId: null,
-            banReason: rawText || 'Unexpected kick from server',
-            unbanTime: null,
-            ban: `Couldn't check ban:`,
-            username: profile?.name || null,
-            uuid: profile?.id || null
-        };
-    } catch (e) {
-        return {
-            server: 'donut',
-            serverName: 'DonutSMP',
-            banId: null,
-            banReason: 'error',
-            unbanTime: null,
-            ban: `Couldn't check ban:`,
-            username: profile?.name || null,
-            uuid: profile?.id || null
-        };
-    }
+    return parseServerKickReason('donut', reason, profile);
 }
-
 function parseMcpvpBanReason(reason, profile) {
-    try {
-        const rawText = extractKickText(reason);
-        const fullText = rawText.toLowerCase();
-
-        if (fullText.includes('failed to authenticate') || fullText.includes('invalid session') || fullText.includes('invalid token') || fullText.includes('not logged into') || fullText.includes('not logged in') || fullText.includes('failed to verify username')) {
-            return {
-                server: 'mcpvp',
-                serverName: 'MCPVP',
-                banId: null,
-                banReason: 'Invalid SSID - authentication failed',
-                unbanTime: null,
-                ban: `Couldn't check ban:`,
-                username: profile?.name || null,
-                uuid: profile?.id || null
-            };
-        }
-
-        if (fullText.includes('outdated client') || fullText.includes('outdated server') || fullText.includes('use a minecraft version') || fullText.includes('version which is no longer supported') || fullText.includes('please use at least')) {
-            return {
-                server: 'mcpvp',
-                serverName: 'MCPVP',
-                banId: null,
-                banReason: 'Server requires Minecraft 1.21.2 - 1.21.11',
-                unbanTime: null,
-                ban: `Couldn't check ban:`,
-                username: profile?.name || null,
-                uuid: profile?.id || null
-            };
-        }
-
-        const banId = getBanId(fullText) || (fullText.match(/punishment id:\s*([#a-z0-9]+)/i)?.[1] || null);
-        const timeMatch = fullText.match(/(\d+[dhms]\s*)+/);
-        const isBanned = fullText.includes('mcpvp.club/appeal') ||
-                         fullText.includes('banned from mcpvp') ||
-                         fullText.includes('you are banned') ||
-                         fullText.includes('permanently banned') ||
-                         fullText.includes('temporarily banned') ||
-                         fullText.includes('blacklisted') ||
-                         fullText.includes('suspended') ||
-                         fullText.includes('punishment id') ||
-                         (fullText.includes('ban') && !fullText.includes('banner')) ||
-                         (fullText.includes('punishment') && !fullText.includes('nopunishment')) ||
-                         fullText.includes('appeals') ||
-                         !!banId;
-
-        if (isBanned) {
-            let unbanTime = null;
-
-            if (timeMatch) {
-                unbanTime = parseBanTime(timeMatch[0]);
-            }
-
-            if (fullText.includes('permanent') || fullText.includes('permanently') || fullText.includes('never') || fullText.includes('blacklist')) {
-                unbanTime = 'never';
-            }
-
-            let banReason = 'MCPVP Ban';
-            if (fullText.includes('cheat') || fullText.includes('unfair') || fullText.includes('killaura') || fullText.includes('fly')) {
-                banReason = 'Cheating / Unfair Advantage';
-            } else if (fullText.includes('botting') || fullText.includes('automated')) {
-                banReason = 'Botting / Automated Access';
-            } else if (fullText.includes('alt') || fullText.includes('evading') || fullText.includes('ban evasion')) {
-                banReason = 'Ban Evasion / Alt Account';
-            } else if (fullText.includes('security') || fullText.includes('compromised')) {
-                banReason = 'Security / Compromised Account';
-            } else {
-                const reasonMatch = rawText.match(/reason:\s*([^\n\r.]+)/i);
-                if (reasonMatch) {
-                    banReason = reasonMatch[1].trim();
-                }
-            }
-
-            return {
-                server: 'mcpvp',
-                serverName: 'MCPVP',
-                banId,
-                banReason,
-                unbanTime,
-                ban: true,
-                username: profile?.name || null,
-                uuid: profile?.id || null,
-                banTimeFormatted: unbanTime === 'never' ?
-                    'Permanent' :
-                    (unbanTime ? new Date(unbanTime * 1000).toLocaleString() : 'Unknown duration')
-            };
-        }
-
-        if (fullText.includes('you logged in from another location') || fullText.includes('already connected') || fullText.includes('already playing') || fullText.includes('you are already on this server')) {
-            return {
-                server: 'mcpvp',
-                serverName: 'MCPVP',
-                banId: null,
-                banReason: 'online',
-                unbanTime: null,
-                ban: `Couldn't check ban:`,
-                username: profile?.name || null,
-                uuid: profile?.id || null
-            };
-        }
-
-        if (fullText.includes('whitelist') || fullText.includes('server is full') || fullText.includes('maintenance')) {
-            return {
-                server: 'mcpvp',
-                serverName: 'MCPVP',
-                banId: null,
-                banReason: fullText.includes('whitelist') ? 'whitelisted' : 'server_full',
-                unbanTime: null,
-                ban: false,
-                username: profile?.name || null,
-                uuid: profile?.id || null
-            };
-        }
-
-        return {
-            server: 'mcpvp',
-            serverName: 'MCPVP',
-            banId: null,
-            banReason: rawText || 'Unexpected kick from server',
-            unbanTime: null,
-            ban: `Couldn't check ban:`,
-            username: profile?.name || null,
-            uuid: profile?.id || null
-        };
-    } catch (e) {
-        return {
-            server: 'mcpvp',
-            serverName: 'MCPVP',
-            banId: null,
-            banReason: 'error',
-            unbanTime: null,
-            ban: `Couldn't check ban:`,
-            username: profile?.name || null,
-            uuid: profile?.id || null
-        };
-    }
+    return parseServerKickReason('mcpvp', reason, profile);
 }
 
+/**
+ * Lightweight direct Mojang/Minecraft protocol login handshake via `minecraft-protocol`.
+ * Avoids Mineflayer chunk/entity/world overhead and destroys sockets immediately on completion.
+ */
 async function attemptConnection(username, uuid, ssid, proxy, serverKey = 'hypixel') {
     const srv = SERVERS[serverKey] || SERVERS.hypixel;
 
     return new Promise((resolve, reject) => {
         console.log(`[BANCHECK] Connecting ${username} to ${srv.name} (${srv.host}:${srv.port}) ${proxy ? `via proxy ${proxy.ip}:${proxy.port}` : 'direct'}`);
 
-        const botOptions = {
+        let client = null;
+        let maxWaitTimeout = null;
+        let postJoinGraceTimer = null;
+        let finished = false;
+        let reachedPlayState = false;
+
+        const destroyClient = () => {
+            if (maxWaitTimeout) {
+                clearTimeout(maxWaitTimeout);
+                maxWaitTimeout = null;
+            }
+            if (postJoinGraceTimer) {
+                clearTimeout(postJoinGraceTimer);
+                postJoinGraceTimer = null;
+            }
+            if (client) {
+                try { client.removeAllListeners(); } catch {}
+                try { client.end('Check complete'); } catch {}
+                try {
+                    if (client.socket && !client.socket.destroyed) {
+                        client.socket.destroy();
+                    }
+                } catch {}
+                client = null;
+            }
+        };
+
+        const finish = (outcome, isReject = false) => {
+            if (finished) return;
+            finished = true;
+            destroyClient();
+            if (isReject) {
+                reject(outcome);
+            } else {
+                resolve(outcome);
+            }
+        };
+
+        const clientOptions = {
             host: srv.host,
             port: srv.port,
             version: srv.version,
-            username: username,
-            session: {
-                accessToken: ssid,
-                clientToken: uuid,
-                selectedProfile: {
-                    id: uuid,
-                    name: username,
-                },
-            },
-            auth: 'mojang',
+            username,
+            profilesFolder: false,
             skipValidation: true,
-            hideErrors: true
+            hideErrors: true,
+            auth: (protoClient, opts) => {
+                opts.haveCredentials = true;
+                opts.accessToken = ssid;
+                protoClient.session = {
+                    accessToken: ssid,
+                    clientToken: uuid,
+                    selectedProfile: {
+                        id: uuid,
+                        name: username
+                    }
+                };
+                protoClient.username = username;
+                protoClient.uuid = uuid;
+                // Defer connect one tick so createClient finishes attaching setProtocol/encrypt/play listeners
+                setImmediate(() => {
+                    if (!finished) {
+                        opts.connect(protoClient);
+                    }
+                });
+            }
         };
 
         if (proxy && proxy.ip && proxy.port && proxy.username && proxy.password) {
-            botOptions.connect = (client) => {
-                const options = {
+            clientOptions.connect = (protoClient) => {
+                SocksClient.createConnection({
                     proxy: {
                         host: proxy.ip,
-                        port: parseInt(proxy.port),
+                        port: parseInt(proxy.port, 10),
                         type: 5,
                         userId: proxy.username,
                         password: proxy.password
@@ -673,136 +527,133 @@ async function attemptConnection(username, uuid, ssid, proxy, serverKey = 'hypix
                         host: srv.host,
                         port: srv.port
                     },
-                    command: 'connect'
-                };
-
-                SocksClient.createConnection(options, (err, info) => {
+                    command: 'connect',
+                    timeout: 8000
+                }, (err, info) => {
                     if (err) {
-                        if (finished) return;
-                        finished = true;
-                        cleanup();
                         console.log(`[BANCHECK] SOCKS connection failed for ${srv.name}: ${err.message}`);
-                        let errmsg = err.message.toLowerCase();
-                        if (errmsg.includes('authentication failed')) {
-                            resolve({ status: 'proxyauth', username, uuid, server: serverKey });
-                        } else if (errmsg.includes('getaddrinfo')) {
-                            resolve({ status: 'proxyhost', username, uuid, server: serverKey });
-                        } else if (errmsg.includes('invalid socks proxy details')) {
-                            resolve({ status: 'proxy', username, uuid, server: serverKey });
-                        } else if (errmsg.includes('not allowed') || errmsg.includes('notallowed')) {
-                            resolve({ status: 'proxynotallowed', error: 'Proxy ruleset rejected connection (NotAllowed) - this proxy does not allow connecting to Minecraft servers', username, uuid, server: serverKey });
-                        } else if (errmsg.includes('hostunreachable') || errmsg.includes('timed out') || errmsg.includes('timeout')) {
-                            resolve({ status: 'proxydown', username, uuid, server: serverKey, error: err.message });
-                        } else {
-                            resolve({ status: 'proxyerror', error: err.message || 'Proxy connection failed', username, uuid, server: serverKey });
-                        }
+                        const errmsg = String(err.message || '').toLowerCase();
+                        let status = 'proxyerror';
+                        if (errmsg.includes('authentication failed')) status = 'proxyauth';
+                        else if (errmsg.includes('getaddrinfo')) status = 'proxyhost';
+                        else if (errmsg.includes('invalid socks proxy details')) status = 'proxy';
+                        else if (errmsg.includes('not allowed') || errmsg.includes('notallowed')) status = 'proxynotallowed';
+                        else if (errmsg.includes('hostunreachable') || errmsg.includes('timed out') || errmsg.includes('timeout')) status = 'proxydown';
+
+                        finish({
+                            status,
+                            error: err.message || 'Proxy connection failed',
+                            username,
+                            uuid,
+                            server: serverKey
+                        });
                         return;
                     }
-                    client.setSocket(info.socket);
-                    client.emit('connect');
+                    if (finished) {
+                        try { info.socket.destroy(); } catch {}
+                        return;
+                    }
+                    protoClient.setSocket(info.socket);
+                    protoClient.emit('connect');
                 });
             };
         }
 
-        let bot;
-        let timeout;
-        let finished = false;
-
-        const cleanup = () => {
-            if (timeout) clearTimeout(timeout);
-            if (bot) {
-                try { bot.end(); } catch {}
-            }
-        };
-
         try {
-            bot = withSuppressedWarnings(() => mineflayer.createBot(botOptions)); // Suppress mineflayer deprecation warnings only during creation
-        } catch (botErr) {
-            cleanup();
-            return reject(botErr);
+            client = mc.createClient(clientOptions);
+        } catch (createErr) {
+            return finish(createErr, true);
         }
 
-        // Failsafe timeout in case server doesn't respond.
-        // IMPORTANT: resolving 'unbanned' here was a false-negative bug — if the
-        // connection hangs (proxy unreachable / server blocked), the bot reported
-        // the account as clean without ever verifying it. Report a timeout instead.
-        const maxWaitTimeout = setTimeout(() => {
-            if (!finished) {
-                finished = true;
-                cleanup();
-                resolve({ status: 'timeout', error: 'Connection timed out (no response from server)', username, uuid, server: serverKey });
+        maxWaitTimeout = setTimeout(() => {
+            if (reachedPlayState) {
+                console.log(`[BANCHECK] ✅ ${username} reached play state on ${srv.name} - UNBANNED`);
+                finish({ status: 'unbanned', username, uuid, server: serverKey });
+            } else {
+                finish({
+                    status: 'timeout',
+                    error: 'Connection timed out (no response from server)',
+                    username,
+                    uuid,
+                    server: serverKey
+                });
             }
-        }, 12000);
+        }, 10000);
 
-        bot.once('spawn', () => {
-            console.log(`[BANCHECK] ✅ ${username} successfully logged into ${srv.name}!`);
-            timeout = setTimeout(() => {
-                if (!finished) {
-                    finished = true;
-                    clearTimeout(maxWaitTimeout);
-                    console.log(`[BANCHECK] ✅ ${username} stayed connected to ${srv.name} - UNBANNED`);
-                    cleanup();
-                    resolve({ status: 'unbanned', username, uuid, server: serverKey });
+        const markPlayAccepted = (phaseLabel) => {
+            reachedPlayState = true;
+            if (postJoinGraceTimer) return;
+            // Short 350ms grace window catches immediate post-login Velocity/Bungee ban kicks
+            postJoinGraceTimer = setTimeout(() => {
+                console.log(`[BANCHECK] ✅ ${username} passed ${phaseLabel} on ${srv.name} - UNBANNED`);
+                finish({ status: 'unbanned', username, uuid, server: serverKey });
+            }, 350);
+        };
+
+        client.once('login', () => markPlayAccepted('login'));
+        client.once('playerJoin', () => markPlayAccepted('playerJoin'));
+
+        const handleDisconnectPacket = (packet) => {
+            const reason = packet?.reason !== undefined ? packet.reason : packet;
+            console.log(`[BANCHECK] ❌ ${username} kicked from ${srv.name}`);
+            finish({ status: 'kicked', reason, username, uuid, server: serverKey });
+        };
+
+        client.on('kick_disconnect', handleDisconnectPacket);
+        client.on('disconnect', handleDisconnectPacket);
+
+        client.on('end', () => {
+            if (!finished) {
+                if (reachedPlayState) {
+                    finish({ status: 'unbanned', username, uuid, server: serverKey });
+                } else {
+                    finish({ status: 'error', error: 'Connection closed before login completed', username, uuid, server: serverKey });
                 }
-            }, 500);
-        });
-
-        bot.on('kicked', (reason) => {
-            if (!finished) {
-                finished = true;
-                clearTimeout(maxWaitTimeout);
-                console.log(`[BANCHECK] ❌ ${username} was KICKED from ${srv.name}:`);
-                console.log(`[BANCHECK] Kick reason: ${JSON.stringify(reason)}`);
-                cleanup();
-                resolve({ status: 'kicked', reason, username, uuid, server: serverKey });
             }
         });
 
-        bot.on('end', () => {
-            console.log(`[BANCHECK] Connection ended for ${username} on ${srv.name}`);
-        });
-
-        bot.on('error', (error) => {
-            if (!finished) {
-                finished = true;
-                clearTimeout(maxWaitTimeout);
-                console.log(`[BANCHECK] ❌ Bot error on ${srv.name} for ${username}: ${error.message}`);
-                cleanup();
-                reject(error);
+        client.on('error', (error) => {
+            const msg = String(error?.message || '');
+            if (
+                reachedPlayState ||
+                (msg.includes('play.toClient') && (msg.includes('Deserialization error') || msg.includes('Read error') || msg.includes('PartialReadError')))
+            ) {
+                console.log(`[BANCHECK] ✅ ${username} reached play state on ${srv.name} (packet mismatch) - UNBANNED`);
+                return finish({ status: 'unbanned', username, uuid, server: serverKey });
             }
+            console.log(`[BANCHECK] ❌ Protocol error on ${srv.name} for ${username}: ${msg}`);
+            finish(error, true);
         });
     });
 }
 
 async function getProfileData(sessionId, retries = 2) {
     for (let attempt = 0; attempt <= retries; attempt++) {
-        // node-fetch v2 ignores the `timeout` option, so enforce a real timeout
-        // with AbortController to avoid hanging the whole ban check.
         const controller = new AbortController();
         const fetchTimer = setTimeout(() => controller.abort(), 8000);
         try {
             const response = await fetch('https://api.minecraftservices.com/minecraft/profile', {
                 headers: {
-                    'Authorization': `Bearer ${sessionId}`,
+                    Authorization: `Bearer ${sessionId}`,
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-                    'Accept': 'application/json'
+                    Accept: 'application/json'
                 },
                 signal: controller.signal
             });
 
             if (!response.ok) {
-                if (response.status === 404) return null;
+                if (response.status === 401 || response.status === 404) return null;
                 if (attempt < retries) {
-                    await new Promise(r => setTimeout(r, 500));
+                    await new Promise(r => setTimeout(r, 400));
                     continue;
                 }
                 return null;
             }
             const data = await response.json();
             return data?.id && data?.name ? { id: data.id, name: data.name } : null;
-        } catch (error) {
+        } catch {
             if (attempt < retries) {
-                await new Promise(r => setTimeout(r, 500));
+                await new Promise(r => setTimeout(r, 400));
                 continue;
             }
             return null;
@@ -813,59 +664,47 @@ async function getProfileData(sessionId, retries = 2) {
     return null;
 }
 
-async function banchecker(username, uuid, ssid, serverKey = 'hypixel', retries = 1) {
+async function banchecker(username, uuid, ssid, serverKey = 'hypixel') {
     let lastError = null;
     let lastProxyError = null;
     let lastDirectError = null;
 
     const allowDirect = config.bancheckdirectfallback !== false && config.bancheckdirectfallback !== 'false';
-
-    // Build an ordered list of connection targets:
-    // 1. Every configured proxy (one pass, round-robin starting at the shared cursor).
-    // 2. A direct connection as the final fallback (when enabled).
     const targets = [];
+
     if (proxies.length > 0) {
+        const start = currentProxyIndex;
+        currentProxyIndex = (currentProxyIndex + 1) % proxies.length;
         for (let i = 0; i < proxies.length; i++) {
-            targets.push(proxies[(currentProxyIndex + i) % proxies.length]);
+            targets.push(proxies[(start + i) % proxies.length]);
         }
-        currentProxyIndex = (currentProxyIndex + proxies.length) % proxies.length;
     }
-    if (allowDirect) {
-        targets.push(null);
-    }
-    if (targets.length === 0) {
+    if (allowDirect || targets.length === 0) {
         targets.push(null);
     }
 
     for (const proxy of targets) {
         console.log(`[BANCHECK] Trying ${serverKey} with ${proxy ? `proxy ${proxy.ip}:${proxy.port}` : 'direct connection'}`);
-
         try {
             const result = await attemptConnection(username, uuid, ssid, proxy, serverKey);
 
-            if (result.status === 'unbanned') {
-                return { status: 'unbanned', username, uuid, server: serverKey };
-            }
-
-            if (result.status === 'kicked') {
+            if (result.status === 'unbanned' || result.status === 'kicked') {
                 return result;
             }
 
             if (['proxyauth', 'proxyhost', 'proxy', 'proxydown', 'proxyerror', 'proxynotallowed', 'timeout'].includes(result.status)) {
-                if (proxy) {
-                    lastProxyError = result;
-                } else {
-                    lastDirectError = result;
-                }
+                if (proxy) lastProxyError = result;
+                else lastDirectError = result;
                 lastError = new Error(result.error || result.status);
-                console.log(`[BANCHECK] ${serverKey} attempt via ${proxy ? 'proxy' : 'direct'} failed (${result.status}) - trying next target...`);
                 continue;
             }
 
-            lastError = new Error('Unknown connection result');
+            if (result.status === 'error') {
+                if (!proxy) lastDirectError = result;
+                lastError = new Error(result.error || 'error');
+            }
         } catch (error) {
             lastError = error;
-
             if (error.message && error.message.toLowerCase().includes('insufficient')) {
                 return {
                     status: 'error',
@@ -875,458 +714,163 @@ async function banchecker(username, uuid, ssid, serverKey = 'hypixel', retries =
                     server: serverKey
                 };
             }
-
-            // Record a thrown error from the direct attempt so it is reported
-            // instead of a stale proxy error further down.
             if (!proxy) {
                 lastDirectError = { status: 'error', error: error.message, username, uuid, server: serverKey };
             }
-
-            await new Promise(resolve => setTimeout(resolve, 300));
+            await new Promise(resolve => setTimeout(resolve, 250));
         }
     }
 
-    // Prefer the most relevant failure: a direct-connection outcome is more
-    // informative than a proxy rejection that happened before the fallback.
-    if (lastDirectError) {
-        return lastDirectError;
-    }
-
-    if (lastProxyError) {
-        return lastProxyError;
-    }
-
+    if (lastDirectError) return lastDirectError;
+    if (lastProxyError) return lastProxyError;
     throw lastError || new Error(`All connection attempts failed for ${serverKey}`);
 }
 
-const { logger } = require("../secure/aliasHelper");
-
-const BAN_STATUSES = Object.freeze({
-  BANNED: "BANNED",
-  NOT_BANNED: "NOT_BANNED",
-  UNKNOWN: "UNKNOWN",
-  ERROR: "ERROR"
-});
-
 class BanCheckResult {
-  constructor(data = {}) {
-    this.status = data.status in BAN_STATUSES ? data.status : BAN_STATUSES.UNKNOWN;
-    this.reason = data.reason || null;
-    this.source = data.source || "unknown_source";
-    this.checkedAt = data.checkedAt || new Date().toISOString();
-    this.rawStatus = data.rawStatus || null;
-    this.banId = data.banId || null;
-    this.unbanTime = data.unbanTime || null;
-  }
+    constructor(data = {}) {
+        this.status = data.status in BAN_STATUSES ? data.status : BAN_STATUSES.UNKNOWN;
+        this.reason = data.reason || null;
+        this.source = data.source || 'protocol_handshake';
+        this.checkedAt = data.checkedAt || new Date().toISOString();
+        this.rawStatus = data.rawStatus || null;
+        this.banId = data.banId || null;
+        this.unbanTime = data.unbanTime || null;
+    }
 
-  toJSON() {
-    return {
-      status: this.status,
-      reason: this.reason,
-      source: this.source,
-      checkedAt: this.checkedAt,
-      rawStatus: this.rawStatus,
-      banId: this.banId,
-      unbanTime: this.unbanTime
-    };
-  }
+    toJSON() {
+        return {
+            status: this.status,
+            reason: this.reason,
+            source: this.source,
+            checkedAt: this.checkedAt,
+            rawStatus: this.rawStatus,
+            banId: this.banId,
+            unbanTime: this.unbanTime
+        };
+    }
 }
 
 class BanChecker {
-  async check(playerIdentifier) {
-    throw new Error("BanChecker.check() must be implemented by subclass");
-  }
+    async check() {
+        throw new Error('BanChecker.check() must be implemented by subclass');
+    }
 }
 
 class HypixelBanChecker extends BanChecker {
-  constructor(options = {}) {
-    super();
-    this.cache = new Map();
-    this.cacheTtlMs = options.cacheTtlMs ?? 5 * 60 * 1000;
-  }
-
-  getCache(key) {
-    const entry = this.cache.get(key.toLowerCase());
-    if (entry && entry.expiresAt > Date.now()) {
-      return entry.result;
-    }
-    this.cache.delete(key.toLowerCase());
-    return null;
-  }
-
-  setCache(key, result) {
-    if (result.status === BAN_STATUSES.BANNED || result.status === BAN_STATUSES.NOT_BANNED) {
-      this.cache.set(key.toLowerCase(), {
-        result,
-        expiresAt: Date.now() + this.cacheTtlMs
-      });
-    }
-  }
-
-  evaluateKickReason(rawText) {
-    if (!rawText || typeof rawText !== "string") {
-      return null;
-    }
-
-    const text = rawText.toLowerCase();
-
-    const isBan =
-      text.includes("banned") ||
-      text.includes("permanently blocked") ||
-      text.includes("temporarily banned") ||
-      text.includes("suspicious activity has been detected") ||
-      text.includes("security alert") ||
-      text.includes("unfair game advantages") ||
-      text.includes("cheating through the use") ||
-      text.includes("ban id:") ||
-      text.includes("punishment id:");
-
-    if (isBan) {
-      const banIdMatch = text.match(/(?:ban|punishment|block)\s*id:\s*(#[a-z0-9]+|[a-z0-9]{8})/i);
-      const banId = banIdMatch ? (banIdMatch[1].startsWith("#") ? banIdMatch[1] : `#${banIdMatch[1]}`) : null;
-
-      let reason = "Banned from Hypixel";
-      if (text.includes("security alert") || text.includes("suspicious activity")) {
-        reason = "Security Alert";
-      } else if (text.includes("unfair game advantages") || text.includes("cheating")) {
-        reason = "Cheating / Unfair Advantages";
-      } else if (text.includes("boosting")) {
-        reason = "Boosting";
-      }
-
-      return {
-        status: BAN_STATUSES.BANNED,
-        reason,
-        banId,
-        rawStatus: rawText
-      };
-    }
-
-    if (
-      text.includes("whitelist") ||
-      text.includes("server is full") ||
-      text.includes("maintenance") ||
-      text.includes("restarting") ||
-      text.includes("you are already connected") ||
-      text.includes("logged in from another location")
-    ) {
-      return {
-        status: BAN_STATUSES.NOT_BANNED,
-        reason: "Clean (server kicked for connection/maintenance reason)",
-        rawStatus: rawText
-      };
-    }
-
-    return null;
-  }
-
-  async check(playerIdentifier, options = {}) {
-    if (!playerIdentifier || typeof playerIdentifier !== "string") {
-      return new BanCheckResult({
-        status: BAN_STATUSES.ERROR,
-        reason: "Invalid player identifier provided",
-        source: "hypixel"
-      });
-    }
-
-    const cleanIdentifier = playerIdentifier.trim();
-    const cached = this.getCache(cleanIdentifier);
-    if (cached) {
-      return cached;
-    }
-
-    try {
-      if (options.mockKickReason) {
-        const kickEval = this.evaluateKickReason(options.mockKickReason);
-        if (kickEval) {
-          const res = new BanCheckResult({
-            ...kickEval,
-            source: "hypixel_protocol"
-          });
-          this.setCache(cleanIdentifier, res);
-          return res;
+    evaluateKickReason(rawText) {
+        if (!rawText || typeof rawText !== 'string') return null;
+        const parsed = parseServerKickReason('hypixel', rawText, null);
+        if (parsed.ban === true) {
+            return {
+                status: BAN_STATUSES.BANNED,
+                reason: parsed.banReason,
+                banId: parsed.banId,
+                unbanTime: parsed.unbanTime,
+                rawStatus: rawText
+            };
         }
-      }
-
-      // Resolve player via Mojang
-      let profile = null;
-      try {
-        const isUuid = /^[0-9a-f]{32}$/i.test(cleanIdentifier) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanIdentifier);
-        const url = isUuid
-          ? `https://sessionserver.mojang.com/session/minecraft/profile/${cleanIdentifier.replace(/-/g, "")}`
-          : `https://api.mojang.com/users/profiles/minecraft/${encodeURIComponent(cleanIdentifier)}`;
-        const res = await axios.get(url, { timeout: 4000, validateStatus: (s) => s >= 200 && s < 400 });
-        if (res?.data?.id && res?.data?.name) {
-          profile = { uuid: res.data.id.replace(/-/g, ""), username: res.data.name };
+        if (parsed.ban === false) {
+            return {
+                status: BAN_STATUSES.NOT_BANNED,
+                reason: parsed.banReason,
+                rawStatus: rawText
+            };
         }
-      } catch (_) {}
+        return null;
+    }
 
-      if (!profile && !options.mockKickReason) {
+    async check(playerIdentifier, options = {}) {
+        if (options.mockKickReason) {
+            const kickEval = this.evaluateKickReason(options.mockKickReason);
+            if (kickEval) {
+                return new BanCheckResult({ ...kickEval, source: 'hypixel_protocol' });
+            }
+        }
         return new BanCheckResult({
-          status: BAN_STATUSES.UNKNOWN,
-          reason: "Player profile could not be resolved from Mojang",
-          source: "mojang_profile_resolver"
+            status: BAN_STATUSES.UNKNOWN,
+            reason: playerIdentifier ? 'Direct handshake requires valid SSID' : 'Invalid identifier',
+            source: 'hypixel_protocol'
         });
-      }
-
-      if (profile?.uuid) {
-        try {
-          const mirror = await axios.get(`https://api.slothpixel.me/api/players/${profile.uuid}`, {
-            timeout: 4000,
-            validateStatus: (s) => s >= 200 && s < 500
-          });
-          if (mirror.status === 200 && mirror.data?.username) {
-            const result = new BanCheckResult({
-              status: BAN_STATUSES.UNKNOWN,
-              reason: "Player exists on Hypixel (ban status requires server connection)",
-              source: "hypixel_mirrored_api",
-              rawStatus: { username: mirror.data.username, rank: mirror.data.rank }
-            });
-            this.setCache(cleanIdentifier, result);
-            return result;
-          }
-        } catch (_) {}
-      }
-
-      return new BanCheckResult({
-        status: BAN_STATUSES.UNKNOWN,
-        reason: "Insufficient data from available sources to determine ban status",
-        source: "hypixel_multi_source"
-      });
-    } catch (err) {
-      return new BanCheckResult({
-        status: BAN_STATUSES.ERROR,
-        reason: `Connection/Internal error: ${err.message}`,
-        source: "hypixel_error_handler",
-        rawStatus: { error: err.message }
-      });
     }
-  }
 }
 
 const hypixelBanChecker = new HypixelBanChecker();
 const checkHypixelBan = (player, options) => hypixelBanChecker.check(player, options);
 
+const STATUS_ERROR_MESSAGES = {
+    proxyauth: 'Invalid proxy authentication (username/password)',
+    proxyhost: 'Invalid proxy host (getaddrinfo error)',
+    proxy: 'Invalid proxy details',
+    proxydown: 'Proxy is down!',
+    proxynotallowed: 'Proxy ruleset rejected the connection (NotAllowed)'
+};
+
 async function bancheckSingle(profile, ssid, serverKey = 'hypixel') {
-    const srvName = SERVERS[serverKey]?.name || serverKey;
-
-    if (serverKey === 'hypixel') {
-        try {
-            let connResult = null;
-            try {
-                connResult = await banchecker(profile.name, profile.id, ssid, serverKey, 1);
-            } catch (connErr) {
-                // Connection or network error is NEVER a ban
-                return {
-                    status: BAN_STATUSES.ERROR,
-                    server: serverKey,
-                    serverName: srvName,
-                    ban: null,
-                    banReason: connErr.message,
-                    source: "hypixel_connection_error",
-                    checkedAt: new Date().toISOString(),
-                    rawStatus: { error: connErr.message },
-                    username: profile.name,
-                    uuid: profile.id
-                };
-            }
-
-            if (connResult.status === 'unbanned') {
-                return {
-                    status: BAN_STATUSES.NOT_BANNED,
-                    server: serverKey,
-                    serverName: srvName,
-                    ban: false,
-                    banReason: "Verified connected to server (clean)",
-                    source: "hypixel_protocol",
-                    checkedAt: new Date().toISOString(),
-                    rawStatus: "unbanned",
-                    username: profile.name,
-                    uuid: profile.id
-                };
-            }
-
-            if (['proxyauth', 'proxyhost', 'proxy', 'proxydown', 'proxyerror', 'proxynotallowed', 'timeout', 'error'].includes(connResult.status)) {
-                return {
-                    status: BAN_STATUSES.ERROR,
-                    server: serverKey,
-                    serverName: srvName,
-                    ban: null,
-                    banReason: connResult.error || `Proxy/Connection error: ${connResult.status}`,
-                    source: "hypixel_proxy_handler",
-                    checkedAt: new Date().toISOString(),
-                    rawStatus: connResult.status,
-                    username: profile.name,
-                    uuid: profile.id
-                };
-            }
-
-            // When kicked, use parseHypixelBanReason which has complete ban pattern matching
-            if (connResult.status === 'kicked' && connResult.reason) {
-                return parseHypixelBanReason(connResult.reason, profile);
-            }
-
-            // Fallback: no kick data available, use HypixelBanChecker (API-based check)
-            const checkResult = await hypixelBanChecker.check(profile.id || profile.name);
-
-            return {
-                status: checkResult.status,
-                reason: checkResult.reason,
-                source: checkResult.source,
-                checkedAt: checkResult.checkedAt,
-                rawStatus: checkResult.rawStatus,
-                ban: checkResult.status === BAN_STATUSES.BANNED ? true : (checkResult.status === BAN_STATUSES.NOT_BANNED ? false : `Couldn't check ban:`),
-                banReason: checkResult.reason,
-                banId: checkResult.banId,
-                unbanTime: checkResult.unbanTime,
-                username: profile.name,
-                uuid: profile.id,
-                server: serverKey,
-                serverName: srvName
-            };
-        } catch (err) {
-            return {
-                status: BAN_STATUSES.ERROR,
-                reason: err.message,
-                source: "hypixel_error_handler",
-                checkedAt: new Date().toISOString(),
-                rawStatus: { error: err.message },
-                ban: `Couldn't check ban:`,
-                banReason: err.message,
-                username: profile.name,
-                uuid: profile.id,
-                server: serverKey,
-                serverName: srvName
-            };
-        }
-    }
-
+    const srv = SERVERS[serverKey] || SERVERS.hypixel;
     try {
-        const result = await banchecker(profile.name, profile.id, ssid, serverKey, 1);
-        console.log(`[BANCHECK] [${srvName}] Result: ${JSON.stringify(result)}`);
+        const result = await banchecker(profile.name, profile.id, ssid, serverKey);
+        console.log(`[BANCHECK] [${srv.name}] Result: ${JSON.stringify(result)}`);
 
-        if (result.status === 'online') {
-            return {
-                status: BAN_STATUSES.UNKNOWN,
-                server: serverKey,
-                serverName: srvName,
-                banReason: 'User is online!',
-                ban: `Couldn't check ban:`,
-                username: profile.name,
-                uuid: profile.id
-            };
-        } else if (result.status === 'unbanned') {
+        if (result.status === 'unbanned') {
             return {
                 status: BAN_STATUSES.NOT_BANNED,
-                server: serverKey,
-                serverName: srvName,
+                server: srv.id,
+                serverName: srv.name,
                 ban: false,
-                username: profile.name,
-                uuid: profile.id
-            };
-        } else if (result.status === 'kicked') {
-            if (serverKey === 'donut') {
-                return parseDonutBanReason(result.reason, profile);
-            }
-            if (serverKey === 'mcpvp') {
-                return parseMcpvpBanReason(result.reason, profile);
-            }
-            return parseHypixelBanReason(result.reason, profile);
-        } else if (result.status === 'proxyauth') {
-            return {
-                status: BAN_STATUSES.ERROR,
-                server: serverKey,
-                serverName: srvName,
-                banReason: "Invalid proxy authentication (username/password)",
-                ban: `Couldn't check ban:`,
-                username: profile.name,
-                uuid: profile.id
-            };
-        } else if (result.status === 'proxyhost') {
-            return {
-                status: BAN_STATUSES.ERROR,
-                server: serverKey,
-                serverName: srvName,
-                banReason: "Invalid proxy host (getaddrinfo error)",
-                ban: `Couldn't check ban:`,
-                username: profile.name,
-                uuid: profile.id
-            };
-        } else if (result.status === 'proxy') {
-            return {
-                status: BAN_STATUSES.ERROR,
-                server: serverKey,
-                serverName: srvName,
-                banReason: "Invalid proxy details",
-                ban: `Couldn't check ban:`,
-                username: profile.name,
-                uuid: profile.id
-            };
-        } else if (result.status === 'proxydown') {
-            return {
-                status: BAN_STATUSES.ERROR,
-                server: serverKey,
-                serverName: srvName,
-                banReason: "Proxy is down!",
-                ban: `Couldn't check ban:`,
-                username: profile.name,
-                uuid: profile.id
-            };
-        } else if (result.status === 'proxyerror') {
-            return {
-                status: BAN_STATUSES.ERROR,
-                server: serverKey,
-                serverName: srvName,
-                banReason: result.error || "General proxy error",
-                ban: `Couldn't check ban:`,
-                username: profile.name,
-                uuid: profile.id
-            };
-        } else if (result.status === 'proxynotallowed') {
-            return {
-                status: BAN_STATUSES.ERROR,
-                server: serverKey,
-                serverName: srvName,
-                banReason: result.error || "Proxy ruleset rejected the connection (NotAllowed)",
-                ban: `Couldn't check ban:`,
-                username: profile.name,
-                uuid: profile.id
-            };
-        } else if (result.status === 'timeout') {
-            return {
-                status: BAN_STATUSES.ERROR,
-                server: serverKey,
-                serverName: srvName,
-                banReason: result.error || 'Connection timed out',
-                ban: `Couldn't check ban:`,
-                username: profile.name,
-                uuid: profile.id
-            };
-        } else if (result.status === 'error') {
-            return {
-                status: BAN_STATUSES.ERROR,
-                server: serverKey,
-                serverName: srvName,
-                banReason: result.error || 'error',
-                ban: `Couldn't check ban:`,
+                banReason: 'Clean — can join',
                 username: profile.name,
                 uuid: profile.id
             };
         }
+
+        if (result.status === 'kicked') {
+            return parseServerKickReason(srv.id, result.reason, profile);
+        }
+
+        return {
+            status: BAN_STATUSES.ERROR,
+            server: srv.id,
+            serverName: srv.name,
+            banReason: result.error || STATUS_ERROR_MESSAGES[result.status] || 'Connection error',
+            ban: `Couldn't check ban:`,
+            username: profile.name,
+            uuid: profile.id
+        };
     } catch (error) {
         return {
             status: BAN_STATUSES.ERROR,
-            server: serverKey,
-            serverName: srvName,
+            server: srv.id,
+            serverName: srv.name,
             ban: `Couldn't check ban:`,
-            banReason: error.message,
+            banReason: error.message || 'error',
             username: profile.name,
             uuid: profile.id
         };
     }
 }
 
-async function bancheck(ssid, targetServer = 'hypixel') {
+async function bancheckSingleWithRetry(profile, ssid, serverKey = 'hypixel') {
+    let result = await bancheckSingle(profile, ssid, serverKey);
+    const isTransientFailure =
+        result?.status === BAN_STATUSES.ERROR ||
+        (result?.status === BAN_STATUSES.UNKNOWN && result?.banReason === 'Invalid SSID - authentication failed');
+    if (isTransientFailure) {
+        await new Promise(r => setTimeout(r, 1200));
+        result = await bancheckSingle(profile, ssid, serverKey);
+    }
+    return result;
+}
+
+async function bancheck(ssid, targetServer = 'hypixel', options = {}) {
+    if (!ssid || typeof ssid !== 'string' || ssid.length < 8) {
+        return {
+            banReason: 'invalid_token',
+            ban: `Couldn't check ban:`,
+            username: null,
+            uuid: null
+        };
+    }
+
     console.log(`[BANCHECK] Starting ban check for SSID: ${ssid.substring(0, 10)}... (Server: ${targetServer})`);
 
     const profile = await getProfileData(ssid);
@@ -1342,82 +886,125 @@ async function bancheck(ssid, targetServer = 'hypixel') {
 
     console.log(`[BANCHECK] Profile found: ${profile.name} (${profile.id})`);
 
-    if (targetServer === 'both' || targetServer === 'all') {
-        const hypixelResult = await bancheckSingle(profile, ssid, 'hypixel');
-        await new Promise(r => setTimeout(r, 1200));
-        const donutResult = await bancheckSingle(profile, ssid, 'donut');
-        await new Promise(r => setTimeout(r, 1200));
-        const mcpvpResult = await bancheckSingle(profile, ssid, 'mcpvp');
+    const normalizedTarget = (targetServer === 'both' || targetServer === 'all') ? 'all' : targetServer;
+    const cacheKey = `${profile.id}:${normalizedTarget}`;
 
-        return {
-            username: profile.name,
-            uuid: profile.id,
-            server: 'all',
-            hypixel: hypixelResult,
-            donut: donutResult,
-            mcpvp: mcpvpResult,
-            // Backwards compatibility for Hypixel at top-level
-            ban: hypixelResult.ban,
-            banReason: hypixelResult.banReason,
-            banId: hypixelResult.banId,
-            unbanTime: hypixelResult.unbanTime,
-            banTimeFormatted: hypixelResult.banTimeFormatted,
-            // Donut properties
-            donutBan: donutResult.ban,
-            donutBanReason: donutResult.banReason,
-            donutBanId: donutResult.banId,
-            donutUnbanTime: donutResult.unbanTime,
-            donutBanTimeFormatted: donutResult.banTimeFormatted,
-            // MCPVP properties
-            mcpvpBan: mcpvpResult.ban,
-            mcpvpBanReason: mcpvpResult.banReason,
-            mcpvpBanId: mcpvpResult.banId,
-            mcpvpUnbanTime: mcpvpResult.unbanTime,
-            mcpvpBanTimeFormatted: mcpvpResult.banTimeFormatted
-        };
+    if (!options.forceRefresh) {
+        const cached = getCachedBanResult(cacheKey);
+        if (cached) {
+            console.log(`[BANCHECK] Returning cached result for ${profile.name} (${normalizedTarget})`);
+            return cached;
+        }
     }
 
-    if (targetServer === 'donut') {
-        const donutResult = await bancheckSingle(profile, ssid, 'donut');
-        return {
-            ...donutResult,
-            donutBan: donutResult.ban,
-            donutBanReason: donutResult.banReason,
-            donutBanId: donutResult.banId,
-            donutUnbanTime: donutResult.unbanTime,
-            donutBanTimeFormatted: donutResult.banTimeFormatted
-        };
+    if (inFlightChecks.has(cacheKey)) {
+        return inFlightChecks.get(cacheKey);
     }
 
-    if (targetServer === 'mcpvp') {
-        const mcpvpResult = await bancheckSingle(profile, ssid, 'mcpvp');
-        return {
-            ...mcpvpResult,
-            mcpvpBan: mcpvpResult.ban,
-            mcpvpBanReason: mcpvpResult.banReason,
-            mcpvpBanId: mcpvpResult.banId,
-            mcpvpUnbanTime: mcpvpResult.unbanTime,
-            mcpvpBanTimeFormatted: mcpvpResult.banTimeFormatted
-        };
-    }
+    const workPromise = (async () => {
+        if (normalizedTarget === 'all') {
+            // Run sequentially with a short delay so Mojang sessionserver join calls do not collide
+            const hypixelResult = await bancheckSingleWithRetry(profile, ssid, 'hypixel');
+            await new Promise(r => setTimeout(r, 700));
+            const donutResult = await bancheckSingleWithRetry(profile, ssid, 'donut');
+            await new Promise(r => setTimeout(r, 700));
+            const mcpvpResult = await bancheckSingleWithRetry(profile, ssid, 'mcpvp');
 
-    return await bancheckSingle(profile, ssid, 'hypixel');
+            const combined = {
+                username: profile.name,
+                uuid: profile.id,
+                server: 'all',
+                hypixel: hypixelResult,
+                donut: donutResult,
+                mcpvp: mcpvpResult,
+                ban: hypixelResult.ban,
+                banReason: hypixelResult.banReason,
+                banId: hypixelResult.banId,
+                unbanTime: hypixelResult.unbanTime,
+                banTimeFormatted: hypixelResult.banTimeFormatted,
+                donutBan: donutResult.ban,
+                donutBanReason: donutResult.banReason,
+                donutBanId: donutResult.banId,
+                donutUnbanTime: donutResult.unbanTime,
+                donutBanTimeFormatted: donutResult.banTimeFormatted,
+                mcpvpBan: mcpvpResult.ban,
+                mcpvpBanReason: mcpvpResult.banReason,
+                mcpvpBanId: mcpvpResult.banId,
+                mcpvpUnbanTime: mcpvpResult.unbanTime,
+                mcpvpBanTimeFormatted: mcpvpResult.banTimeFormatted
+            };
+
+            if (hypixelResult.status !== BAN_STATUSES.ERROR || donutResult.status !== BAN_STATUSES.ERROR || mcpvpResult.status !== BAN_STATUSES.ERROR) {
+                setCachedBanResult(cacheKey, combined);
+            }
+            return combined;
+        }
+
+        const singleResult = await bancheckSingleWithRetry(profile, ssid, normalizedTarget);
+        let formatted = singleResult;
+        if (normalizedTarget === 'donut') {
+            formatted = {
+                ...singleResult,
+                donutBan: singleResult.ban,
+                donutBanReason: singleResult.banReason,
+                donutBanId: singleResult.banId,
+                donutUnbanTime: singleResult.unbanTime,
+                donutBanTimeFormatted: singleResult.banTimeFormatted
+            };
+        } else if (normalizedTarget === 'mcpvp') {
+            formatted = {
+                ...singleResult,
+                mcpvpBan: singleResult.ban,
+                mcpvpBanReason: singleResult.banReason,
+                mcpvpBanId: singleResult.banId,
+                mcpvpUnbanTime: singleResult.unbanTime,
+                mcpvpBanTimeFormatted: singleResult.banTimeFormatted
+            };
+        }
+
+        setCachedBanResult(cacheKey, formatted);
+        return formatted;
+    })().finally(() => {
+        inFlightChecks.delete(cacheKey);
+    });
+
+    inFlightChecks.set(cacheKey, workPromise);
+    return workPromise;
 }
 
-async function bancheckHypixel(ssid) {
-    return bancheck(ssid, 'hypixel');
+async function bancheckHypixel(ssid, options) {
+    return bancheck(ssid, 'hypixel', options);
 }
 
-async function bancheckDonut(ssid) {
-    return bancheck(ssid, 'donut');
+async function bancheckDonut(ssid, options) {
+    return bancheck(ssid, 'donut', options);
 }
 
-async function bancheckMcpvp(ssid) {
-    return bancheck(ssid, 'mcpvp');
+async function bancheckMcpvp(ssid, options) {
+    return bancheck(ssid, 'mcpvp', options);
 }
 
-async function bancheckAll(ssid) {
-    return bancheck(ssid, 'all');
+async function bancheckAll(ssid, options) {
+    return bancheck(ssid, 'all', options);
+}
+
+function applyBancheckResult(target, allBan) {
+    if (!target || !allBan) return target;
+    target.banchecked = true;
+    target.ban = allBan.ban;
+    target.banReason = allBan.banReason;
+    target.banHypixel = allBan.hypixel || allBan;
+
+    target.donutBanchecked = true;
+    target.donutBan = allBan.donutBan;
+    target.donutBanReason = allBan.donutBanReason;
+    target.banDonut = allBan.donut || allBan;
+
+    target.mcpvpBanchecked = true;
+    target.mcpvpBan = allBan.mcpvpBan;
+    target.mcpvpBanReason = allBan.mcpvpBanReason;
+    target.banMcpvp = allBan.mcpvp || allBan;
+    return target;
 }
 
 module.exports = {
@@ -1426,6 +1013,7 @@ module.exports = {
     bancheckDonut,
     bancheckMcpvp,
     bancheckAll,
+    applyBancheckResult,
     SERVERS,
     BAN_STATUSES,
     BanCheckResult,
@@ -1435,6 +1023,8 @@ module.exports = {
     checkHypixelBan,
     extractKickText,
     getBanId,
+    parseBanTime,
+    parseServerKickReason,
     parseHypixelBanReason,
     parseDonutBanReason,
     parseMcpvpBanReason

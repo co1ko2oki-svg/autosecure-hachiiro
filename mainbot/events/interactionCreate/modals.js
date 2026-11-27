@@ -4,6 +4,7 @@ const clicolor = require("cli-color");
 const isblacklisted = require('../../../db/blacklist');
 const access = require('../../../db/access');
 const isOwner = require('../../../db/isOwner');
+const { isUserAuthorizedForOwner, SENSITIVE_ACTION_TYPES } = require('../../../autosecure/utils/security/authz');
 const userpermissions = require('../../../autosecure/utils/embeds/userpermissions');
 const config = require('../../../config.json');
 
@@ -26,7 +27,7 @@ module.exports = async (client, interaction) => {
     
     // Handle action modals
     if (interaction.customId.split("|")[0] === "action") {
-      let action = await queryParams(`SELECT * FROM actions WHERE id=?`, [
+      let action = await queryParams(`SELECT id, action, owner_id, expires_at FROM actions WHERE id=?`, [
         interaction.customId.split("|")[1],
       ]);
       
@@ -42,8 +43,23 @@ module.exports = async (client, interaction) => {
           ephemeral: true,
         });
       }
+
+      const row = action[0];
+      if (row.expires_at && Date.now() > Number(row.expires_at)) {
+        queryParams(`DELETE FROM actions WHERE id=?`, [row.id]).catch(() => {});
+        return interaction.reply({ content: `This action has expired.`, ephemeral: true });
+      }
+      const actType = String(row.action || "").split("|")[0];
+      if (row.owner_id) {
+        const ok = await isUserAuthorizedForOwner(client, interaction.user.id, row.owner_id, ["editsettings", "admin"]);
+        if (!ok) {
+          return interaction.reply({ content: `You are not authorized to perform this action.`, ephemeral: true });
+        }
+      } else if (SENSITIVE_ACTION_TYPES.has(actType)) {
+        return interaction.reply({ content: `This legacy action is disabled for security.`, ephemeral: true });
+      }
       
-      interaction.customId = action[0].action;
+      interaction.customId = row.action;
       modal = client.modals.find((m) => m.name === interaction.customId.split("|")[0]);
     }
 

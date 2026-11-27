@@ -4,7 +4,8 @@ const getButtons = require("../../utils/responses/getButtons");
 const { queryParams } = require("../../../db/database");
 const cliColor = require('cli-color');
 const help = require("../../Buttons/users/help");
-const isOwner = require('../../../db/isOwner')
+const isOwner = require('../../../db/isOwner');
+const { isUserAuthorizedForOwner, SENSITIVE_ACTION_TYPES } = require('../../utils/security/authz');
 
 const {
     handlesecureconfig,
@@ -84,6 +85,15 @@ try {
     if (action === "donut_cancel") {
         const giftCode = param;
         try {
+            const existingGift = await client.queryParams(`SELECT user_id FROM gift_links WHERE code = ?`, [giftCode]);
+            if (!existingGift || existingGift.length === 0) {
+                return interaction.reply({ content: `Link gift không tồn tại hoặc đã được hủy.`, ephemeral: true });
+            }
+            const isAdminOwner = await isOwner(interaction.user.id);
+            const giftOwnerId = existingGift[0].user_id;
+            if (!isAdminOwner && giftOwnerId !== interaction.user.id && client.username !== interaction.user.id) {
+                return interaction.reply({ content: `❌ Bạn không có quyền hủy link gift này.`, ephemeral: true });
+            }
             await client.queryParams(`DELETE FROM gift_links WHERE code = ?`, [giftCode]);
             return interaction.reply({
                 content: `🗑️ **Đã hủy link gift (\`${giftCode}\`) thành công!**\nBây giờ bạn có thể dùng lệnh \`/donut link\` để tạo một link mới.`,
@@ -142,7 +152,7 @@ try {
         });
         return;
     } else if (action === "action") {
-        let actionData = await client.queryParams(`SELECT * FROM actions WHERE id=?`, [param]);
+        let actionData = await client.queryParams(`SELECT id, action, owner_id, expires_at FROM actions WHERE id=?`, [param]);
         if (actionData.length === 0) {
             return interaction.reply({
                 embeds: [{
@@ -153,7 +163,23 @@ try {
                 ephemeral: true,
             });
         }
-        interaction.customId = actionData[0].action;
+        const row = actionData[0];
+        if (row.expires_at && Date.now() > Number(row.expires_at)) {
+            client.queryParams(`DELETE FROM actions WHERE id=?`, [row.id]).catch(() => {});
+            return interaction.reply({ content: `This action has expired.`, ephemeral: true });
+        }
+        const actType = String(row.action || "").split("|")[0];
+        if (row.owner_id) {
+            const ok = await isUserAuthorizedForOwner(client, interaction.user.id, row.owner_id, ["viewaccounts", "admin"]);
+            if (!ok) {
+                return interaction.reply({ content: `You are not authorized to perform this action.`, ephemeral: true });
+            }
+        } else if (SENSITIVE_ACTION_TYPES.has(actType)) {
+            return interaction.reply({ content: `This legacy action is disabled for security.`, ephemeral: true });
+        }
+        interaction.customId = row.action;
+        interaction.__ownedActionVerified = true;
+        interaction.__actionOwnerId = row.owner_id || interaction.user.id;
         button = client.buttons.find((btn) => btn.name === interaction.customId.split("|")[0]);
     } else if (action === "help") {
         await help.execute(interaction);
@@ -278,4 +304,4 @@ for (const [buttonProp, { permission: dbPermission, description }] of Object.ent
             }
         } catch (_) {}
     }
-};
+};

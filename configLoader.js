@@ -131,10 +131,62 @@ function loadConfig() {
         apiKey: (process.env.MAIL_API_KEY || config.mailApi?.apiKey || "").trim()
     };
 
+    validateStartupConfig(config, process.env, { strict: false });
+
     return config;
+}
+
+/**
+ * Validates required secrets & security configuration on startup without logging secret values.
+ */
+function validateStartupConfig(targetConfig = config, env = process.env, { strict = false } = {}) {
+    const isProd = (env.NODE_ENV || targetConfig?.nodeEnv) === 'production';
+    const errors = [];
+    const warnings = [];
+
+    const hasBotToken = Array.isArray(targetConfig?.tokens) && targetConfig.tokens.some(t => typeof t === 'string' && t.trim().length > 10);
+    if (!hasBotToken && !String(env.BOT_TOKEN || '').trim()) {
+        errors.push('BOT_TOKEN is missing or empty.');
+    }
+
+    const jwt = String(env.JWT_SECRET || targetConfig?.jwtsecret || '').trim();
+    if (!jwt || jwt.length < 32) {
+        errors.push('JWT_SECRET must be set to at least 32 characters.');
+    }
+
+    const dbKey = String(env.DB_ENCRYPTION_KEY || env.TOKEN_ENCRYPTION_KEY || targetConfig?.dbEncryptionKey || '').trim();
+    if (!dbKey || dbKey.length < 16) {
+        warnings.push('DB_ENCRYPTION_KEY / TOKEN_ENCRYPTION_KEY is missing or weak.');
+    }
+
+    const authKey = String(env.AUTH_KEY || targetConfig?.authkey || '').trim();
+    if (!authKey || authKey.length < 32) {
+        warnings.push('AUTH_KEY is missing or shorter than 32 characters.');
+    }
+
+    const mailKey = String(env.MAIL_API_KEY || targetConfig?.mailApi?.apiKey || '').trim();
+    if (!mailKey) {
+        warnings.push('MAIL_API_KEY is not configured.');
+    }
+
+    if (String(env.ALLOW_INSECURE_TLS || '').toLowerCase() === 'true') {
+        warnings.push('ALLOW_INSECURE_TLS=true disables TLS certificate verification.');
+    }
+
+    for (const w of warnings) {
+        console.warn(`[SECURITY WARNING] ${w}`);
+    }
+
+    if ((strict || isProd) && errors.length > 0) {
+        throw new Error(`[FATAL SECURITY ERROR] Startup configuration validation failed: ${errors.join(' ')}`);
+    }
+
+    return { ok: errors.length === 0 && warnings.length === 0, errors, warnings };
 }
 
 // Auto-load configuration on require
 loadConfig();
 
 module.exports = config;
+module.exports.loadConfig = loadConfig;
+module.exports.validateStartupConfig = validateStartupConfig;

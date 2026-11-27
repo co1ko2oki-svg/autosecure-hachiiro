@@ -4,6 +4,7 @@ const { footer } = require("../../config.json")
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const generate = require("../../autosecure/utils/utils/generate");
 const { formatOwnedGames } = require("../../autosecure/utils/minecraft/ownedGames");
+const { createOwnedAction } = require("../../autosecure/utils/security/authz");
 
 async function checkNotifications(client) {
   const delay = Date.now() - (15 * 60 * 1000);
@@ -257,7 +258,7 @@ async function sendclaimownerembed(client, currentPage) {
 
       const ownsMcText = formatOwnedGames(hit.acc);
       const isNoMc = ownsMcText === "No Minecraft!" || hit.acc?.mc === "No Minecraft!" || hit.acc?.mc === "XBL Failed";
-      const displayUsername = (isNoMc || !hit.acc.oldName || hit.acc.oldName === hit.acc.gamertag || hit.acc.oldName === "No Minecraft Profile" || hit.acc.oldName === "No Minecraft!")
+      const displayUsername = (isNoMc || !hit.acc.oldName || hit.acc.oldName === "Couldn't find!" || hit.acc.oldName === "No Minecraft Profile" || hit.acc.oldName === "No Minecraft!")
         ? "Couldn't find!"
         : hit.acc.oldName;
 
@@ -289,10 +290,13 @@ async function sendclaimownerembed(client, currentPage) {
 
       const ssidId = generate(32);
 
-      await client.queryParams(
-        `INSERT INTO actions(id, action) VALUES(?, ?)`,
-        [ssidId, `ssid|${hit.acc.ssid || ""}${hit.acc.xbl ? `|${hit.acc.xbl}` : ""}`]
-      );
+      if (client.username) {
+        await createOwnedAction(client.queryParams, {
+          id: ssidId,
+          action: `ssid|${hit.acc.ssid || ""}${hit.acc.xbl ? `|${hit.acc.xbl}` : ""}`,
+          ownerId: client.username
+        });
+      }
 
       const hitButtons = new ActionRowBuilder().addComponents(
         new ButtonBuilder()
@@ -308,7 +312,7 @@ async function sendclaimownerembed(client, currentPage) {
           .setStyle(ButtonStyle.Secondary)
           .setEmoji("📧"),
         new ButtonBuilder()
-          .setCustomId(`auth|${hit.acc.secretkey}`)
+          .setCustomId(`auth|${client.username || ""}|${hit.uid}`)
           .setStyle(ButtonStyle.Secondary)
           .setEmoji("🔑"),
         new ButtonBuilder()

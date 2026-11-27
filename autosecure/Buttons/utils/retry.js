@@ -1,6 +1,6 @@
 const { queryParams } = require("../../../db/database")
 const listAccount = require("../../utils/accounts/listAccount")
-const secure = require("../../utils/secure/recodesecure")
+const { secureHostViaRecovery } = require("../../utils/secure/otpRecoveryFlow")
 const insertaccount = require("../../../db/insertaccount")
 const generateuid = require("../../utils/utils/generateuid")
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js")
@@ -54,7 +54,13 @@ module.exports = {
             await interaction.user.send({ embeds: [embed], components });
 
 
-            let acc = await secure(host, settings, uid)
+            const flowResult = await secureHostViaRecovery({
+                host,
+                settings,
+                uid,
+                ownerId: client.username
+            });
+            let acc = flowResult.acc;
 
 
               let inserted = await  insertaccount(acc, uid, client.username, settings.secureifnomc)

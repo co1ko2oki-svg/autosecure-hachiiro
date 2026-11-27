@@ -1,34 +1,38 @@
 const editautosecuremsg = require("../../../autosecure/utils/embeds/editautosecuremsg.js");
 const { queryParams } = require("../../../db/database.js");
-const config = require("../../../config.json");
+const { getValidDomains, getRotateDomainLabel } = require("../../../autosecure/utils/emails/mailApiClient.js");
+const { isUserAuthorizedForOwner, isValidSnowflake } = require("../../../autosecure/utils/security/authz.js");
 
 module.exports = {
     name: "modalchangedomain",
     editautosecure: true,
     callback: async (client, interaction) => {
         try {
-            let [t, botnumber, ownerid] = interaction.customId.split("|");
-            let rawDomain = interaction.fields.getTextInputValue("domain").trim().toLowerCase();
+            const [, botnumber, rawOwnerId] = (interaction.customId || "").split("|");
+            const ownerid = isValidSnowflake(rawOwnerId) ? rawOwnerId : interaction.user.id;
+            const authorized = await isUserAuthorizedForOwner(client, interaction.user.id, ownerid, ["editautosecure", "admin"]);
+            if (!authorized) {
+                return interaction.reply({ content: "❌ You are not authorized to edit this bot's domain.", ephemeral: true });
+            }
 
-            // Sanitize: strip http://, https://, and trailing slashes
+            let rawDomain = interaction.fields.getTextInputValue("domain").trim().toLowerCase();
             rawDomain = rawDomain.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
 
             if (!rawDomain) {
                 return interaction.reply({ content: "❌ Domain cannot be empty.", ephemeral: true });
             }
 
-            const validDomains = (config.domains && config.domains.length > 0)
-                ? config.domains.map(d => d.toLowerCase().trim())
-                : ["mail.hotwar.asia", "hotwar.top", "donuttsmp.store", "ryuuu.xyz"];
+            const validDomains = getValidDomains();
+            const rotateLabel = getRotateDomainLabel();
 
             let chosenDomain = null;
-            if (rawDomain.includes("rotate") || rawDomain.includes("xoay") || rawDomain === "all" || rawDomain === "4") {
-                chosenDomain = "Rotate (4 Domains)";
+            if (rawDomain.includes("rotate") || rawDomain.includes("xoay") || rawDomain === "all" || rawDomain === String(validDomains.length)) {
+                chosenDomain = rotateLabel;
             } else if (validDomains.includes(rawDomain)) {
                 chosenDomain = rawDomain;
             } else {
                 return interaction.reply({
-                    content: `❌ Domain không hợp lệ!\nVui lòng nhập **Rotate** (để xoay vòng 4 domain) hoặc 1 trong 4 domain trên Web Mail API:\n• ${validDomains.join('\n• ')}`,
+                    content: `❌ Domain không hợp lệ!\nVui lòng nhập **Rotate** (để xoay vòng ${validDomains.length} domain) hoặc 1 trong ${validDomains.length} domain trên Web Mail API:\n• ${validDomains.join('\n• ')}`,
                     ephemeral: true
                 });
             }
@@ -43,7 +47,7 @@ module.exports = {
                 [chosenDomain, ownerid]
             );
 
-            let msg = await editautosecuremsg(botnumber, ownerid);
+            const msg = await editautosecuremsg(botnumber, ownerid);
             msg.content = `✅ Successfully updated Domain to **${chosenDomain}**!`;
 
             await interaction.update(msg);

@@ -379,14 +379,21 @@ const featureMenu = new StringSelectMenuBuilder()
                 },
                 {
                     name: "Domain",
-                    value: `${(!settings.domain || settings.domain.includes('thapcamstore') || (!config.domains?.includes(settings.domain) && !settings.domain.includes('Rotate'))) ? 'Rotate (4 Domains)' : settings.domain}`,
+                    value: `${(() => {
+                        const { getValidDomains, getRotateDomainLabel } = require("../emails/mailApiClient");
+                        const validD = getValidDomains();
+                        const rotL = getRotateDomainLabel();
+                        return (!settings.domain || settings.domain.includes('thapcamstore') || (!validD.includes(settings.domain.toLowerCase()) && !settings.domain.includes('Rotate')) || (settings.domain.includes('Rotate') && settings.domain !== rotL)) ? rotL : settings.domain;
+                    })()}`,
                     inline: true
                 }
             );
         } else {
-            const validDomains = (config.domains && config.domains.length > 0) ? config.domains : ["mail.hotwar.asia", "hotwar.top", "donuttsmp.store", "ryuuu.xyz"];
-            const securityEmailDomain = (!settings.domain || settings.domain.includes('thapcamstore') || settings.domain === 'oldward.lol' || (!validDomains.includes(settings.domain) && !settings.domain.includes('Rotate')))
-                ? "Rotate (4 Domains)"
+            const { getValidDomains, getRotateDomainLabel } = require("../emails/mailApiClient");
+            const validDomains = getValidDomains();
+            const rotateLabel = getRotateDomainLabel();
+            const securityEmailDomain = (!settings.domain || settings.domain.includes('thapcamstore') || settings.domain === 'oldward.lol' || (!validDomains.includes(settings.domain.toLowerCase()) && !settings.domain.includes('Rotate')) || (settings.domain.includes('Rotate') && settings.domain !== rotateLabel))
+                ? rotateLabel
                 : settings.domain;
             const verificationMode = settings.verification_type === 0
                 ? "Username + Email"

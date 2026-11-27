@@ -11,12 +11,14 @@ module.exports = {
         BACKEND_PORT: 5000,
         FRONTEND_PORT: 3667,
         PM2_PIDUSAGE_DISABLE: 'true',
-        PM2_HOME: './.pm2'
+        PM2_HOME: './.pm2',
+        DISABLE_LOG_REDACTION: 'false'
       },
       windowsHide: true,
       pmx: false,
       monitoring: false,
       disable_reloader: true,
+      merge_logs: true,
       log_file: './logs/combined.log',
       out_file: './logs/out.log',
       error_file: './logs/error.log',

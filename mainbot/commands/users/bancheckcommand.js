@@ -32,7 +32,7 @@ module.exports = {
     try {
       const ssid = interaction.options.getString('ssid');
       const server = interaction.options.getString('server') || 'both';
-      const result = await bancheckmsg(ssid, server);
+      const result = await bancheckmsg(ssid, server, interaction.user.id);
       await interaction.editReply(result);
     } catch (error) {
       console.error('Ban check error:', error);

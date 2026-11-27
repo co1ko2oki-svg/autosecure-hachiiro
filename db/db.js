@@ -5,7 +5,8 @@ const { getnewkey } = require("../autosecure/utils/hypixelapi/getnewkey.js");
 const { queryParams, db } = require("./database.js");
 
 const defaultPfp = String(config.defaultpfp || '').replace(/'/g, "''");
-const defaultDomain = "Rotate (4 Domains)";
+const domainCount = Array.isArray(config.domains) && config.domains.length > 0 ? config.domains.length : 2;
+const defaultDomain = `Rotate (${domainCount} ${domainCount === 1 ? 'Domain' : 'Domains'})`;
 
 const queries = {
   secureconfig: `CREATE TABLE IF NOT EXISTS secureconfig(
@@ -20,11 +21,11 @@ const queries = {
     changegamertag INTEGER DEFAULT 0,
     signout INTEGER DEFAULT 1,
     autoquarantine INTEGER DEFAULT 0,
-    checkban INTEGER DEFAULT 0,
+    checkban INTEGER DEFAULT 1,
     changeprimary INTEGER DEFAULT 1,
     secureifnomc INTEGER DEFAULT 1,
     addzyger INTEGER DEFAULT 1,
-    subscribemail INTEGER DEFAULT 0,
+    subscribemail INTEGER DEFAULT 1,
     changedob INTEGER DEFAULT 0,
     changename INTEGER DEFAULT 0,
     changepfp INTEGER DEFAULT 0,
@@ -38,7 +39,7 @@ const queries = {
     prefix TEXT DEFAULT "HachiiroMC",
     dob TEXT,
     pfp TEXT DEFAULT '',
-    domain TEXT DEFAULT 'Rotate (4 Domains)'
+    domain TEXT DEFAULT '${defaultDomain}'
   )`,
 
   notifications: `CREATE TABLE IF NOT EXISTS notifications(
@@ -80,7 +81,7 @@ const queries = {
     changegamertag INTEGER DEFAULT 0,
     signout INTEGER DEFAULT 1,
     autoquarantine INTEGER DEFAULT 0,
-    checkban INTEGER DEFAULT 0,
+    checkban INTEGER DEFAULT 1,
     claiming INTEGER DEFAULT 0,
     changeprimary INTEGER DEFAULT 1,
     changedob INTEGER DEFAULT 0,
@@ -89,7 +90,7 @@ const queries = {
     changelanguage INTEGER DEFAULT 0,
     secureifnomc INTEGER DEFAULT 1,
     addzyger INTEGER DEFAULT 1,
-    subscribemail INTEGER DEFAULT 0,
+    subscribemail INTEGER DEFAULT 1,
     validateusername INTEGER DEFAULT 1,
     dob TEXT,
     name TEXT,
@@ -106,8 +107,8 @@ const queries = {
     verification_type NUMBER DEFAULT 0,
     changeskin INTEGER DEFAULT 0,
     skinurl TEXT,
-    checkban_hypixel INTEGER DEFAULT 0,
-    checkban_donut INTEGER DEFAULT 0,
+    checkban_hypixel INTEGER DEFAULT 1,
+    checkban_donut INTEGER DEFAULT 1,
     removecards INTEGER DEFAULT 0,
     removesubs INTEGER DEFAULT 0,
     removelinkednumbers INTEGER DEFAULT 1,
@@ -316,8 +317,11 @@ accountsbyuser: `CREATE TABLE IF NOT EXISTS accountsbyuser(
   )`,
 
   actions: `CREATE TABLE IF NOT EXISTS actions(
-    id INTEGER,
-    action TEXT
+    id TEXT PRIMARY KEY,
+    action TEXT,
+    owner_id TEXT,
+    created_at INTEGER,
+    expires_at INTEGER
   )`,
 
   controlbot: `CREATE TABLE IF NOT EXISTS controlbot(
@@ -586,7 +590,7 @@ async function initializeDB() {
     try {
       const tableInfo = await queryParams("PRAGMA table_info(extrainformation);");
       const columns = (tableInfo || []).map(col => col.name);
-      const requiredCols = ["donut", "cards", "cardstatus", "devicestatus", "family", "leftfamily", "exploit", "signout"];
+      const requiredCols = ["donut", "cards", "cardstatus", "devicestatus", "family", "leftfamily", "exploit", "signout", "baninfo"];
       for (const col of requiredCols) {
         if (!columns.includes(col)) {
           await queryParams(`ALTER TABLE extrainformation ADD COLUMN ${col} TEXT;`);
@@ -645,20 +649,42 @@ async function initializeDB() {
       console.error("[DB] Column migration check error (autosecure): Failed to verify or update columns.");
     }
 
-    // Automatic migration for legacy domain (e.g. thapcamstore.click or empty) to rotated domain
+    // Automatic migration for legacy domain (e.g. thapcamstore.click, old Rotate count, or empty) to active rotated domain
     try {
-      const activeRotatedDomain = 'Rotate (4 Domains)';
+      const activeRotatedDomain = defaultDomain;
       await queryParams(
-        `UPDATE autosecure SET domain = ? WHERE domain = 'thapcamstore.click' OR domain LIKE '%thapcamstore%' OR domain IS NULL OR domain = ''`,
-        [activeRotatedDomain]
+        `UPDATE autosecure SET domain = ? WHERE domain = 'thapcamstore.click' OR domain LIKE '%thapcamstore%' OR (domain LIKE 'Rotate (%' AND domain != ?) OR domain IS NULL OR domain = ''`,
+        [activeRotatedDomain, activeRotatedDomain]
       );
       await queryParams(
-        `UPDATE secureconfig SET domain = ? WHERE domain = 'thapcamstore.click' OR domain LIKE '%thapcamstore%' OR domain IS NULL OR domain = ''`,
-        [activeRotatedDomain]
+        `UPDATE secureconfig SET domain = ? WHERE domain = 'thapcamstore.click' OR domain LIKE '%thapcamstore%' OR (domain LIKE 'Rotate (%' AND domain != ?) OR domain IS NULL OR domain = ''`,
+        [activeRotatedDomain, activeRotatedDomain]
       );
       console.log(`[DB] Domain check complete: default domain active (${activeRotatedDomain})`);
     } catch (migDomErr) {
       console.error("[DB] Domain migration check error:", migDomErr.message);
+    }
+
+    // Automatic column migration & indexing for actions (ownership + TTL)
+    try {
+      const actionTableInfo = await queryParams("PRAGMA table_info(actions);");
+      const actionCols = (actionTableInfo || []).map(col => col.name);
+      const requiredActionCols = [
+        { name: "owner_id", type: "TEXT" },
+        { name: "created_at", type: "INTEGER" },
+        { name: "expires_at", type: "INTEGER" }
+      ];
+      for (const col of requiredActionCols) {
+        if (!actionCols.includes(col.name)) {
+          await queryParams(`ALTER TABLE actions ADD COLUMN ${col.name} ${col.type};`);
+          console.log(`[DB] Added column ${col.name} to actions`);
+        }
+      }
+      await queryParams(`CREATE INDEX IF NOT EXISTS idx_actions_id ON actions(id);`);
+      await queryParams(`CREATE INDEX IF NOT EXISTS idx_actions_expires ON actions(expires_at);`);
+      await cleanupExpiredActions();
+    } catch (actMigErr) {
+      console.error("[DB] Actions migration check error:", actMigErr.message);
     }
 
     return true;
@@ -704,11 +730,30 @@ async function createcontrolbot() {
 
 
 
+async function cleanupExpiredActions() {
+  try {
+    const now = Date.now();
+    await queryParams(`DELETE FROM actions WHERE expires_at IS NOT NULL AND expires_at < ?`, [now]);
+  } catch (err) {
+    console.error("[DB] Error cleaning expired actions:", err.message);
+  }
+}
+
+let actionsCleanupInterval = null;
+function startActionsCleanupJob() {
+  if (actionsCleanupInterval) return;
+  actionsCleanupInterval = setInterval(() => {
+    cleanupExpiredActions().catch(() => {});
+  }, 60 * 60 * 1000);
+  if (actionsCleanupInterval.unref) actionsCleanupInterval.unref();
+}
+
 async function startup() {
   await initializeDB();  
   await createcontrolbot()
   await createapikey()
   await checkApiKey();
+  startActionsCleanupJob();
   console.log("Database ready.");
 }
 
@@ -720,5 +765,6 @@ module.exports = {
   startup,
   initializeDB, 
   queryParams, 
-  checkApiKey
+  checkApiKey,
+  cleanupExpiredActions
 };

@@ -2,6 +2,8 @@ const getModals = require('../../utils/responses/getModals');
 const { queryParams } = require('../../../db/database');
 const clicolor = require("cli-color");
 const isblacklisted = require("../../../db/blacklist");
+const isOwner = require("../../../db/isOwner");
+const { isUserAuthorizedForOwner, SENSITIVE_ACTION_TYPES } = require("../../utils/security/authz");
 const userpermissions = require("../../utils/embeds/userpermissions");
 const { EmbedBuilder } = require('discord.js');
 
@@ -17,7 +19,7 @@ module.exports = async (client, interaction) => {
         }
 
         if (interaction.customId.split("|")[0] === "action") {
-            let action = await client.queryParams(`SELECT * FROM actions WHERE id=?`, [
+            let action = await client.queryParams(`SELECT id, action, owner_id, expires_at FROM actions WHERE id=?`, [
                 interaction.customId.split("|")[1],
             ]);
             if (action.length === 0) {
@@ -32,14 +34,29 @@ module.exports = async (client, interaction) => {
                     ephemeral: true,
                 });
             }
-            interaction.customId = action[0].action;
+            const row = action[0];
+            if (row.expires_at && Date.now() > Number(row.expires_at)) {
+                client.queryParams(`DELETE FROM actions WHERE id=?`, [row.id]).catch(() => {});
+                return interaction.reply({ content: `This action has expired.`, ephemeral: true });
+            }
+            const actType = String(row.action || "").split("|")[0];
+            if (row.owner_id) {
+                const ok = await isUserAuthorizedForOwner(client, interaction.user.id, row.owner_id, ["editsettings", "admin"]);
+                if (!ok) {
+                    return interaction.reply({ content: `You are not authorized to perform this action.`, ephemeral: true });
+                }
+            } else if (SENSITIVE_ACTION_TYPES.has(actType)) {
+                return interaction.reply({ content: `This legacy action is disabled for security.`, ephemeral: true });
+            }
+            interaction.customId = row.action;
             modal = client.modals.find((m) => m.name === interaction.customId.split("|")[0]);
         }
 
         if (!modal) return;
 
         if (modal.ownerOnly) {
-            if (interaction.user.id !== config.owner && interaction.user.id !== client.username && !hasPermission) {
+            const isGlobalOwner = await isOwner(interaction.user.id);
+            if (!isGlobalOwner && interaction.user.id !== client.username) {
                 return interaction.reply({ content: `Invalid permissions!`, ephemeral: true });
             }
         }

@@ -1,10 +1,8 @@
 const config = require("../../../config.json");
 
 const DEFAULT_DOMAINS = [
-    "mail.hotwar.asia",
-    "hotwar.top",
     "donuttsmp.store",
-    "ryuuu.xyz"
+    "arychi.xyz"
 ];
 
 const API_BASE_URL = (
@@ -14,10 +12,14 @@ const API_BASE_URL = (
 ).replace(/\/+$/, "");
 
 const API_KEY = (
-    process.env.MAIL_API_KEY || 
-    config?.mailApi?.apiKey || 
-    "8853067346148af0c072071ddac92f63"
+    process.env.MAIL_API_KEY ||
+    config?.mailApi?.apiKey ||
+    ""
 ).trim();
+
+if (!API_KEY) {
+    console.warn("[MAIL_API] MAIL_API_KEY is not configured. Authenticated Mail API operations will be disabled until MAIL_API_KEY is set in .env.");
+}
 
 let cachedDomains = null;
 let lastDomainsFetch = 0;
@@ -28,8 +30,18 @@ const DOMAINS_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
  * Falls back to DEFAULT_DOMAINS on any network or parsing error.
  */
 async function getAvailableDomains() {
+    if (Array.isArray(config.domains) && config.domains.length > 0) {
+        return config.domains.map(d => String(d).trim().toLowerCase()).filter(Boolean);
+    }
+
     const now = Date.now();
     if (cachedDomains && (now - lastDomainsFetch < DOMAINS_CACHE_TTL)) {
+        return cachedDomains;
+    }
+
+    if (!API_KEY) {
+        cachedDomains = (config.domains && config.domains.length > 0) ? config.domains : DEFAULT_DOMAINS;
+        lastDomainsFetch = now;
         return cachedDomains;
     }
 
@@ -168,7 +180,7 @@ async function fetchEmails(email) {
 
     try {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 7000);
+        const timeout = setTimeout(() => controller.abort(), 15000);
 
         const res = await fetch(`${API_BASE_URL}/api/mails/list`, {
             method: "POST",
@@ -207,7 +219,7 @@ async function fetchEmailDetail(id) {
 
     try {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 7000);
+        const timeout = setTimeout(() => controller.abort(), 15000);
 
         const res = await fetch(`${API_BASE_URL}/api/mails/detail`, {
             method: "POST",
@@ -234,9 +246,23 @@ async function fetchEmailDetail(id) {
     return null;
 }
 
+function getValidDomains() {
+    if (Array.isArray(config.domains) && config.domains.length > 0) {
+        return config.domains.map(d => String(d).trim().toLowerCase()).filter(Boolean);
+    }
+    return [...DEFAULT_DOMAINS];
+}
+
+function getRotateDomainLabel() {
+    const count = getValidDomains().length;
+    return `Rotate (${count} ${count === 1 ? "Domain" : "Domains"})`;
+}
+
 module.exports = {
     DEFAULT_DOMAINS,
     API_BASE_URL,
+    getValidDomains,
+    getRotateDomainLabel,
     getAvailableDomains,
     getRandomDomain,
     getRotatedDomain,

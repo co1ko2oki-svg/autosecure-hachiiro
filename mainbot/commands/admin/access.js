@@ -34,7 +34,6 @@ const { autosecureMap } = require('../../handlers/botHandler');
 const { getnewkey } = require("../../../autosecure/utils/hypixelapi/getnewkey");
 const checkroles = require("../../utils/checkroles");
 const featurepanel = require("../../utils/featurepanel");
-const purchasepanel = require("../../utils/purchasepanel");
 const { getMessageId, generateLeaderboardComponentsV2, updatemessageid } = require("../../utils/leaderboardupdater");
 const { sendComponentsV2 } = require("../../utils/componentsV2");
 const {
@@ -63,7 +62,7 @@ module.exports = {
   type: 1, 
   ownerOnly: true,
   default_member_permissions: "8",
-  dm_permission: false,
+  dm_permission: true,
   options: [
     {
       name: "access",
@@ -136,8 +135,6 @@ module.exports = {
             { name: "features", value: "features" },
             { name: "guide", value: "guide" },
             { name: "update", value: "update" },
-            { name: "ticket", value: "ticket" },
-            { name: "purchase", value: "purchase" },
             { name: "leaderboard", value: "leaderboard" },
           ]
         }
@@ -185,7 +182,6 @@ module.exports = {
     } else if (subcommand === 'config') {
       const choices = [
         { name: "Assign buyer role to buyers", value: "fixupdate" },
-        { name: "Reset tickets count", value: "resetcount"},
         { name: "Send embed", value: "sendembed" },
         { name: "Show API-Key", value: "showapi" },
         { name: "Refresh API-Key", value: "refreshapi" },
@@ -196,8 +192,7 @@ module.exports = {
         { name: "Bot Activity", value: "activity" },
         { name: "Bot Status", value: "status" },
         { name: "Set Admin", value: "proxy" },
-        { name: "Show Admin", value: "showproxy" },
-        { name: "Delete all tickets", value: "deletetickets" }
+        { name: "Show Admin", value: "showproxy" }
       ];
 
       return interaction.respond(choices);
@@ -394,14 +389,6 @@ async function handlesendembed(client, interaction, selected) {
           ephemeral: true 
         });
 
-      case "purchase":
-        const purchasemsg = await purchasepanel();
-        await interaction.channel.send(purchasemsg);
-        return interaction.reply({ 
-          content: `✅ Successfully sent purchase msg to this channel!`, 
-          ephemeral: true 
-        });
-
       case "update":
         let rId = generate(32);
         await queryParams(
@@ -489,59 +476,6 @@ case "leaderboard":
 
   return;
 
-
-
-
-      
-
-      case "ticket":
-        const ticketEmbed = new EmbedBuilder()
-          .setTitle('VinGr0ups3cur3 support')
-          .setDescription('Select the type of support ticket you need from the menu below:')
-          .setColor(0xC8A2C8);
-
-        const ticketOptions = new StringSelectMenuBuilder()
-          .setCustomId(`createticket|${interaction.user.id}`)
-          .setPlaceholder('Select ticket type...')
-          .addOptions([
-            {
-              label: 'Request purchase with different method!',
-              description: 'Ex: different crypto, paypal, so on',
-              value: 'purchase',
-              emoji: '💸'
-            },
-            {
-              label: 'Suggestions/VinGr0ups3cur3 Issues',
-              description: 'Report bugs or suggest improvements',
-              value: 'suggestion',
-              emoji: '❓'
-            },
-            {
-              label: 'License Recovery',
-              description: 'Get help with license issues',
-              value: 'license',
-              emoji: '🔑'
-            },
-            {
-              label: 'Account issues',
-              description: 'Request account recovery (database)',
-              value: 'recoveraccount',
-              emoji: '🔒'
-            }
-          ]);
-
-        const row = new ActionRowBuilder().addComponents(ticketOptions);
-
-        await interaction.channel.send({ 
-          embeds: [ticketEmbed], 
-          components: [row] 
-        });
-
-        return interaction.reply({ 
-          content: `✅ Ticket panel created successfully!`, 
-          ephemeral: true 
-        });
-
       default:
         return interaction.reply({ 
           content: "❌ Invalid option selected.", 
@@ -571,42 +505,12 @@ case "leaderboard":
             await interaction.reply({ content: `Role fixer result: ${JSON.stringify(rolenumber)}`, ephemeral: true });
             break;
 
-case "resetcount":
-  try {
-    const controlbot = await queryParams(`SELECT * FROM controlbot WHERE id = ?`, [1]);
-
-    if (controlbot.length === 0) {
-      await interaction.reply({
-        content: `There is no controlbot table or no row with id 1!`,
-        ephemeral: true
-      });
-    } else {
-      await queryParams(`UPDATE controlbot SET ticketcount = 0 WHERE id = ?`, [1], "run");
-
-      await interaction.reply({
-        content: `✅ Ticket count has been successfully reset to 0.`,
-        ephemeral: true
-      });
-    }
-  } catch (error) {
-    console.error("Error resetting ticket count:", error);
-    await interaction.reply({
-      content: `❌ An error occurred while resetting the ticket count.`,
-      ephemeral: true
-    });
-  }
-  break;
-
           case "proxy":
             await handleProxyModal(interaction);
             break;
 
           case "showproxy":
             await showproxy(interaction);
-            break;
-
-          case "deletetickets":
-            await deletetickets(client, interaction);
             break;
 
           case "delete":
@@ -1998,50 +1902,4 @@ async function handleProxyModal(interaction) {
   modal.addComponents(firstActionRow);
 
   await interaction.showModal(modal);
-}
-
-async function deletetickets(client, interaction) {
-  try {
-    await interaction.deferReply({ ephemeral: true });
-    
-    const ticketCategory = config.ticketcategory || config.ticketscategory;
-    if (!ticketCategory) {
-      return interaction.editReply({
-        content: "Ticket category ID is not configured in the config file.",
-        ephemeral: true
-      });
-    }
-
-    const category = await client.channels.fetch(ticketCategory).catch(() => null);
-    
-    if (!category) {
-      return interaction.editReply({
-        content: "Could not find the ticket category.",
-        ephemeral: true
-      });
-    }
-
-    const tickets = category.children.cache;
-    let deletedCount = 0;
-
-    await Promise.all(tickets.map(async channel => {
-      try {
-        await channel.delete();
-        deletedCount++;
-      } catch (error) {
-        console.error(`Failed to delete channel ${channel.id}:`, error);
-      }
-    }));
-
-    interaction.editReply({
-      content: `Successfully deleted ${deletedCount} ticket channels.`,
-      ephemeral: true
-    });
-  } catch (error) {
-    console.error("Error in deletetickets function:", error);
-    interaction.editReply({
-      content: "An error occurred while trying to delete tickets.",
-      ephemeral: true
-    });
-  }
 }

@@ -1,34 +1,47 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require("discord.js");
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
 const ssidcheckermsg = require('../../utils/minecraft/ssidcheckermsg');
 const generate = require('../../utils/generate');
+const { queryParams } = require('../../../db/database');
+const { createOwnedAction } = require('../../utils/security/authz');
 
 module.exports = {
   name: "minecraftssid",
-  ownerOnly: true,
+  userOnly: true,
   callback: async (client, interaction) => {
-    let ssid = interaction.customId.split("|")[1];
-    let rId = generate(32);
-    await client.queryParams(`INSERT INTO actions (id, action) VALUES (?, ?)`, [rId, `phonessid|${ssid}`]);
+    if (!interaction.__ownedActionVerified) {
+      return interaction.reply({ content: "Unauthorized SSID action.", ephemeral: true });
+    }
+
+    const ssid = (interaction.customId || "").split("|")[1];
+    if (!ssid) {
+      return interaction.reply({ content: "Invalid SSID payload.", ephemeral: true });
+    }
+
+    const ownerId = interaction.__actionOwnerId || interaction.user.id;
+    const rId = generate(32);
+    await createOwnedAction(client.queryParams || queryParams, {
+      id: rId,
+      action: `phonessid|${ssid}`,
+      ownerId
+    });
 
     await interaction.deferReply({ ephemeral: true });
 
     try {
-      let response = await ssidcheckermsg(ssid);
-      
-      let button = new ButtonBuilder()
+      const response = await ssidcheckermsg(ssid);
+      const button = new ButtonBuilder()
         .setCustomId(`action|${rId}`)
         .setLabel("Copy SSID")
         .setStyle(ButtonStyle.Primary);
 
-      let row = new ActionRowBuilder().addComponents(button);
-
-      let replyOptions = typeof response === "object" ? response : { content: response };
+      const row = new ActionRowBuilder().addComponents(button);
+      const replyOptions = typeof response === "object" ? response : { content: response };
       replyOptions.components = [row];
 
       await interaction.editReply(replyOptions);
     } catch (error) {
       console.error(error);
-      await interaction.editReply({ content: `Error checking SSID.`, ephemeral: true });
+      await interaction.editReply({ content: "Error checking SSID.", ephemeral: true });
     }
   }
 };

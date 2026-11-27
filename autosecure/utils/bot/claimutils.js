@@ -3,6 +3,7 @@ const listAccount = require("../accounts/listAccount");
 const { claimHitMessager, splitClaimMessager, getClaimingModeText } = require("../utils/messager");
 const { queryParams } = require("../../../db/database");
 const generate = require('../generate');
+const { createOwnedAction } = require('../security/authz');
 
 async function handleVinGr0ups3cur3Hit(client, interaction, hitData, guildId, channelId, name, isBotOwner) {
     try {
@@ -104,7 +105,11 @@ async function handleSSIDOnly(client, interaction, acc, guildId, channelId, name
             const formattedExpTime = `<t:${expTime}:R>`;
             
             let rId = generate(32);
-            await client.queryParams(`INSERT INTO actions (id, action) VALUES (?, ?)`, [rId, `phonessid|${acc.ssid}`]);
+            await createOwnedAction(client.queryParams, {
+                id: rId,
+                action: `phonessid|${acc.ssid}`,
+                ownerId: interaction.user.id
+            });
             await markasclaimed(client, uid)
             let buttonsRow = new ActionRowBuilder().addComponents(
                 new ButtonBuilder()

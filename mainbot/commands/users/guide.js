@@ -137,20 +137,16 @@ This means 1 of the 3 accounts the user claims, they will get the full account f
         break;
 
       case 'ssidhelp':
-        try {
-          embed = new EmbedBuilder()
-            .setTitle('SSID Information')
-            .setDescription('A SSID (Session-ID) for Minecraft is a temporary authentication token that you can use for max. 24 hours to log onto a Minecraft Account.\n\n**How do I log on with it?**\nUse the SchubiAuth mod and put it into the mods folder of a 1.8.9 instance of Forge. See the attachment for this mod.')
-            .setColor('#c6d2dd');
-
-          files = [new AttachmentBuilder(path.join(__dirname, '../../buttons/helperpanel/SchubiAuthV2.jar'), { name: 'SchubiAuthV2.jar' })];
-        } catch (error) {
-          console.error('Error creating SSID attachment:', error); 
-          embed = new EmbedBuilder()
-            .setTitle('SSID Information')
-            .setDescription('A SSID (Session-ID) for Minecraft is a temporary authentication token that you can use for max. 24 hours to log onto a Minecraft Account.\n\n**How do I log on with it?**\nUse the SchubiAuth mod and put it into the mods folder of a 1.8.9 instance of Forge.\n\nError: Could not attach the mod file.')
-            .setColor('#c6d2dd');
-        }
+        embed = new EmbedBuilder()
+          .setTitle('SSID Information & Official Authentication')
+          .setDescription(
+            'An SSID (Minecraft Session Token) is a temporary session credential that grants direct access to a Minecraft account.\n\n' +
+            '**Security Notice:**\n' +
+            'Distribution of unverified third-party `.jar` mods (`SchubiAuthV2.jar`) has been discontinued.\n\n' +
+            '**Recommended Login Flow:**\n' +
+            'Sign in using the official Minecraft Launcher or Microsoft OAuth (`https://login.live.com`) with your account credentials and `/authcode` 2FA OTP.'
+          )
+          .setColor('#c6d2dd');
         break;
 
       case 'secret_key':

@@ -1,76 +1,50 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
-const { queryParams } = require("../../../db/database");
+const { assertActionOwner } = require("../../utils/security/authz");
 
 module.exports = {
     name: "copyrec",
     userOnly: true,
     callback: async (client, interaction) => {
         try {
+            const [, recsecId] = (interaction.customId || "").split("|");
+            const auth = await assertActionOwner(client, interaction, recsecId, {
+                expectedType: ["copyrec", "recsecure"],
+                requiredChildCols: ["viewaccounts", "admin"]
+            });
 
-            let [t, recsecId] = interaction.customId.split("|");
-            const results = await queryParams("SELECT action FROM actions WHERE id = ?", [recsecId]);
-
-            if (!results || results.length === 0) {
+            if (!auth.ok) {
                 return interaction.reply({
-                    content: `No action found for ID: ${recsecId}`,
-                    ephemeral: true,
+                    content: auth.reason,
+                    ephemeral: true
                 });
             }
 
-            const parts = results[0].action.split("|");
-            let ownerId, email, secEmail, password, recoveryCode;
-            const isOwner = require("../../../db/isOwner");
-            const isUserOwner = await isOwner(interaction.user.id);
-
+            const parts = auth.parts;
+            let email, secEmail, password, recoveryCode;
             if (parts.length >= 6) {
-                [, ownerId, email, secEmail, password, recoveryCode] = parts;
+                [, , email, secEmail, password, recoveryCode] = parts;
             } else {
                 [, email, secEmail, password, recoveryCode] = parts;
             }
 
-            const isChildBotOwner = client.username && client.username === interaction.user.id;
-            let isAuthorized = isUserOwner || isChildBotOwner || (ownerId && interaction.user.id === ownerId);
-
-            if (!isAuthorized) {
-                const targetOwner = ownerId || client.username;
-                if (targetOwner) {
-                    const childPerm = await queryParams(
-                        "SELECT viewaccounts, admin FROM users WHERE user_id = ? AND child = ?",
-                        [targetOwner, interaction.user.id]
-                    );
-                    if (childPerm && childPerm.length > 0 && (childPerm[0].viewaccounts === 1 || childPerm[0].admin === 1)) {
-                        isAuthorized = true;
-                    }
-                }
-            }
-
-            if (!isAuthorized) {
-                return interaction.reply({
-                    content: "You are not authorized to view these credentials.",
-                    ephemeral: true,
-                });
-            }
-
-
             const row = new ActionRowBuilder().addComponents(
                 new ButtonBuilder()
-                    .setCustomId(`downloadrec|${recsecId}`) // Corrected `copyTextId` to `recsecId`
+                    .setCustomId(`downloadrec|${recsecId}`)
                     .setLabel("Download Account")
-                    .setStyle(ButtonStyle.Secondary) // Correct enum for button style
+                    .setStyle(ButtonStyle.Secondary)
             );
-
 
             return interaction.reply({
                 content: `Email: ${email}\nSecurity Email: ${secEmail}\nPassword: ${password}\nRecovery Code: ${recoveryCode}`,
                 components: [row],
-                ephemeral: true, // Only visible to the user
+                ephemeral: true
             });
         } catch (error) {
-            console.error("Error processing copy text:", error);
+            console.error("Error processing copy rec:", error);
             return interaction.reply({
                 content: "An error occurred while retrieving the action details.",
-                ephemeral: true,
+                ephemeral: true
             });
         }
-    },
+    }
 };

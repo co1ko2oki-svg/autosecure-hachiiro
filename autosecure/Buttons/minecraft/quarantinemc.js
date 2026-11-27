@@ -3,9 +3,12 @@ const { quarantinemsg } = require('../../utils/bancheckappeal/quarantinemsg');
 
 module.exports = {
   name: "quarantinemc",
-  ownerOnly: true,
+  userOnly: true,
   callback: async (client, interaction) => {
     try {
+      if (!interaction.__ownedActionVerified) {
+        return interaction.reply({ content: "You do not have permission to perform this action.", ephemeral: true });
+      }
       await interaction.deferReply({ ephemeral: true });
       const [t, ssid] = interaction.customId.split("|");
       const result = await quarantinemsg(interaction.user.id, ssid);

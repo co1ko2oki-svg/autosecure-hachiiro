@@ -2,8 +2,11 @@ const { EmbedBuilder } = require('discord.js');
 
 module.exports = {
     name: "securedata",
-    ownerOnly: true,
+    userOnly: true,
     callback: async (client, interaction) => {
+        if (!interaction.__ownedActionVerified) {
+            return interaction.reply({ content: "You do not have permission to view this account data.", ephemeral: true });
+        }
         const [t, email, recovery, sec, password] = interaction.customId.split('|');
 
         let embed = new EmbedBuilder()

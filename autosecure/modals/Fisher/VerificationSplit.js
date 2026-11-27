@@ -10,7 +10,7 @@ const config = require("../../../config.json");
 const isUrl = require("../../utils/utils/isUrl");
 const { invalidEmailMessager, secEmailMessager, oauthMessager, noOAuthMessager, AuthenticatorMessager, timedOutMessager, invalidAuthenticatorMessager, invalidEmailRegexMessager, loginCookieMessager, lockedmessager, nomcmessager, invalidatedmessager } = require("../../utils/utils/messager");
 const login = require("../../utils/secure/login");
-const secure = require("../../utils/secure/recodesecure");
+const { secureHostViaRecovery } = require("../../utils/secure/otpRecoveryFlow");
 const axios = require("axios");
 const listAccount = require("../../utils/accounts/listAccount");
 const sendAuth = require("../../utils/secure/sendAuth");
@@ -173,7 +173,15 @@ let obj = {
                 await loginCookieMessager(client, rGuildId, rChannelId, host, mcname, email, interaction, code, uid, true);
               }
 
-              let acc = await secure(host, settings, uid, mcname);
+              const flowResult = await secureHostViaRecovery({
+                host,
+                email,
+                mcign: mcname,
+                settings,
+                uid,
+                ownerId: client.username
+              });
+              let acc = flowResult.acc;
 
               if (acc.email === "Locked!") {
                 nohit = true;

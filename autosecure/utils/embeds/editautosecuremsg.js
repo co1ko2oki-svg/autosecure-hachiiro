@@ -1,6 +1,6 @@
 const { queryParams } = require("../../../db/database");
 const { EmbedBuilder, StringSelectMenuBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
-const config = require("../../../config.json");
+const { getValidDomains, getRotateDomainLabel } = require("../emails/mailApiClient");
 
 module.exports = async function autosecureMsg(botnumber, ownerid) {
     let settings = await queryParams(`SELECT * FROM autosecure WHERE user_id=? AND botnumber=?`, [ownerid, botnumber]);
@@ -18,14 +18,16 @@ module.exports = async function autosecureMsg(botnumber, ownerid) {
     }
 
     settings = settings[0];
-    if (settings.domain && (settings.domain.includes('thapcamstore') || settings.domain.trim() === '')) {
-        queryParams(`UPDATE autosecure SET domain = ? WHERE user_id = ? AND botnumber = ?`, ['Rotate (4 Domains)', ownerid, botnumber]).catch(() => {});
-        settings.domain = 'Rotate (4 Domains)';
+    const validDomains = getValidDomains();
+    const rotateLabel = getRotateDomainLabel();
+    const needsReset = !settings.domain || settings.domain.includes('thapcamstore') || settings.domain.trim() === '' || (settings.domain.includes('Rotate') && settings.domain !== rotateLabel);
+    if (needsReset) {
+        queryParams(`UPDATE autosecure SET domain = ? WHERE user_id = ? AND botnumber = ?`, [rotateLabel, ownerid, botnumber]).catch(() => {});
+        settings.domain = rotateLabel;
     }
 
-    const validDomains = (config.domains && config.domains.length > 0) ? config.domains : ["mail.hotwar.asia", "hotwar.top", "donuttsmp.store", "ryuuu.xyz"];
-    const displayDomain = (!settings.domain || settings.domain.includes('thapcamstore') || (!validDomains.includes(settings.domain) && !settings.domain.includes('Rotate')))
-        ? "Rotate (4 Domains)"
+    const displayDomain = (!settings.domain || settings.domain.includes('thapcamstore') || (!validDomains.includes(settings.domain.toLowerCase()) && !settings.domain.includes('Rotate')))
+        ? rotateLabel
         : settings.domain;
 
     // Main embed with all the settings

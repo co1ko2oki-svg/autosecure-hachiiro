@@ -1,4 +1,7 @@
 const generateotp = require("../../utils/secure/codefromsecret");
+const generate = require("../../utils/generate");
+const { queryParams } = require("../../../db/database");
+const { createOwnedAction } = require("../../utils/security/authz");
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
 
 module.exports = {
@@ -16,17 +19,23 @@ module.exports = {
     callback: async (client, interaction) => {
         const secretKey = interaction.options.getString("secret");
         try {
-            let data = await generateotp(secretKey);
-            let code;
-            if (data && data.otp) {
-                code = data.otp;
-            }
+            const data = await generateotp(secretKey);
+            const code = data && data.otp ? data.otp : null;
             if (!code) {
                 return interaction.reply({
                     content: "Invalid secret key. Please provide a valid 2FA secret key.",
                     ephemeral: true
                 });
             }
+
+            const actionId = generate(32);
+            await createOwnedAction(queryParams, {
+                id: actionId,
+                action: `tfa|${secretKey}`,
+                ownerId: interaction.user.id,
+                ttlMs: 60 * 60 * 1000
+            });
+
             const relativeTime = `<t:${data.nextResetEpoch}:R>`;
             const embed = new EmbedBuilder()
                 .setTitle("Authenticator Code")
@@ -35,7 +44,7 @@ module.exports = {
 
             const buttonsRow = new ActionRowBuilder().addComponents(
                 new ButtonBuilder()
-                    .setCustomId(`tfa|${secretKey}`)
+                    .setCustomId(`tfa|${actionId}`)
                     .setLabel("Refresh Code")
                     .setStyle(ButtonStyle.Primary),
                 new ButtonBuilder()

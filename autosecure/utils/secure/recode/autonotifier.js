@@ -1,15 +1,28 @@
-const { queryParams } = require("../../../../db/database")
-
+const { queryParams } = require("../../../../db/database");
 
 module.exports = async function autonotifier(setting, notifyid, notifyemail) {
     if (!setting) return;
-    if (notifyemail === null || notifyemail === undefined || notifyemail === '') return;
-    if (notifyid === null || notifyid === undefined || notifyid === '') return;
+    if (!notifyemail || typeof notifyemail !== "string") return;
+    if (!notifyid) return;
 
-    let isSubscribed = await queryParams(`SELECT * FROM email_notifier WHERE email=? AND user_id=?`, [notifyemail, notifyid]);
-    if (isSubscribed.length === 0) {
-       // console.log(`Added notifier for ${notifyemail}`);
-        await queryParams(`INSERT INTO email_notifier(user_id, email) VALUES(?, ?)`, [notifyid, notifyemail]);
+    const uid = String(notifyid).trim();
+    if (!uid) return;
+
+    const emails = notifyemail
+        .split(",")
+        .map(e => e.trim().toLowerCase())
+        .filter(e => e && e.includes("@"));
+
+    for (const email of emails) {
+        const existing = await queryParams(
+            `SELECT 1 FROM email_notifier WHERE LOWER(email)=? AND user_id=? LIMIT 1`,
+            [email, uid]
+        );
+        if (!existing || existing.length === 0) {
+            await queryParams(
+                `INSERT INTO email_notifier(user_id, email) VALUES(?, ?)`,
+                [uid, email]
+            );
+        }
     }
-    return;
-}
+};

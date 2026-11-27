@@ -57,12 +57,13 @@ async function autosecurelogs(client, reason, user, seconduser, botid, blacklist
                 .setTitle(`License transfer failed, fix: ${config.owners[0]}`)
                 .setDescription(`<@${user}> (\`${user}\`) > <@${seconduser}> (\`${seconduser}\`).`);
         } else {
+            const maskLic = (k) => (typeof k === 'string' && k.length > 8) ? `${k.slice(0, 4)}...${k.slice(-4)}` : '****';
             embed = new EmbedBuilder()
                 .setTitle('License transfer')
                 .setDescription(`<@${user}> (\`${user}\`) > <@${seconduser}> (\`${seconduser}\`).`)
                 .addFields(
-                    { name: 'Old Key', value: `${botid}` },
-                    { name: 'New Key', value: `${blacklistreason}` }
+                    { name: 'Old Key', value: `${maskLic(botid)}` },
+                    { name: 'New Key', value: `${maskLic(blacklistreason)}` }
                 );
         }
     } else if (reason === "start") {
