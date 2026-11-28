@@ -9,10 +9,13 @@
 [![Express](https://img.shields.io/badge/Express-v5.x-000000?style=for-the-badge&logo=express&logoColor=white)](https://expressjs.com/)
 [![SQLite / SQLCipher](https://img.shields.io/badge/SQLCipher-AES--256-003B57?style=for-the-badge&logo=sqlite&logoColor=white)](https://www.zetetic.net/sqlcipher/)
 [![PM2](https://img.shields.io/badge/PM2-Clustering-2B037A?style=for-the-badge&logo=pm2&logoColor=white)](https://pm2.keymetrics.io/)
+[![Built with AI](https://img.shields.io/badge/Built%20100%25%20with-AI-8A2BE2?style=for-the-badge&logo=openai&logoColor=white)](#)
 
 <p align="center">
   A high-performance, distributed ecosystem integrating multi-bot Discord management, high-throughput REST APIs, web storefront dashboard, Microsoft & Minecraft telemetry/analytics, and zero-leak security architecture.
 </p>
+
+> **🤖 AI Development Notice:** This project and its codebase architecture, security hardening, and automation workflows were **built 100% with AI** (*được xây dựng và phát triển hoàn toàn bằng AI*).
 
 </div>
 
@@ -334,12 +337,12 @@ npm run pm2:stop
 
 ## 👤 Author & Credits
 
-- **Repository**: [Hachiiro](https://github.com/co1ko2oki-svg/Hachiiro)
+- **Repository**: [autosecure-hachiiro](https://github.com/co1ko2oki-svg/autosecure-hachiiro)
 - **Author**: Ryuu ([@co1ko2oki-svg](https://github.com/co1ko2oki-svg))
-- **Maintainers**: Ryuu & Contributors
+- **Development**: **Built 100% with AI** *(100% AI-assisted design, implementation, refactoring, and security hardening)*
 
 ---
 
 <div align="center">
-  <sub>Built with ❤️ and engineered for security and performance.</sub>
+  <sub>Built 100% with AI — engineered for security and performance.</sub>
 </div>
