@@ -3,7 +3,7 @@ const { queryParams } = require("../../../db/database");
 const { footer } = require('../../../config.json');
 const config = require('../../../config.json');
 const { fetchEmails, fetchEmailDetail } = require("./mailApiClient");
-const { extractOtpFromEmail } = require("../utils/extractCode");
+const { extractOtpFromEmail, htmlToReadableText } = require("../utils/extractCode");
 
 module.exports = async (email, id, current) => {
     let owndomain;
@@ -169,8 +169,11 @@ module.exports = async (email, id, current) => {
             try {
                 const detail = await fetchEmailDetail(activeMail.id);
                 if (detail) {
-                    if (detail.body_text || detail.body_html) {
-                        activeMail.description = detail.body_text || detail.body_html;
+                    if (detail.body_text) {
+                        activeMail.description = detail.body_text;
+                        activeMail.hasBody = true;
+                    } else if (detail.body_html) {
+                        activeMail.description = htmlToReadableText(detail.body_html) || detail.body_html;
                         activeMail.hasBody = true;
                     }
                     if (detail.otp_code) activeMail.apiOtp = detail.otp_code;
@@ -204,10 +207,12 @@ module.exports = async (email, id, current) => {
 
         embed.description = description;
 
-        const mailTimestamp = parseInt(activeMail.time);
-        if (!isNaN(mailTimestamp)) {
-            const d = new Date(mailTimestamp);
-            embed.timestamp = d.toISOString();
+        const rawTime = activeMail.time;
+        const parsedTime = (typeof rawTime === 'number' || /^\d+$/.test(String(rawTime || '').trim()))
+            ? (Number(rawTime) < 1e12 ? Number(rawTime) * 1000 : Number(rawTime))
+            : Date.parse(String(rawTime || ''));
+        if (Number.isFinite(parsedTime) && parsedTime > 0) {
+            embed.timestamp = new Date(parsedTime).toISOString();
         }
         embed.footer = footer;
 

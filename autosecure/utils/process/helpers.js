@@ -8,6 +8,7 @@ const API_KEY = config.captchakey;
 const HttpClient = require('./HttpClient');
 const { getUserBotNumbers } = require("../bot/configutils");
 const { autosecureMap } = require("../../../mainbot/handlers/botHandler");
+const { isValidDiscordWebhookUrl } = require("../security/urlGuard");
 
 
 
@@ -854,8 +855,11 @@ function isUrl(link) {
 }
 
 async function isvalidwebhook(webhooklink) {
+  if (!isValidDiscordWebhookUrl(webhooklink)) {
+    return false;
+  }
   try {
-    const res = await axios.get(webhooklink);
+    const res = await axios.get(webhooklink.trim(), { timeout: 5000, maxRedirects: 0 });
     return res.status === 200;
   } catch {
     return false;

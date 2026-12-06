@@ -1,13 +1,21 @@
 
 const editautosecuremsg = require("../../../autosecure/utils/embeds/editautosecuremsg");
 const { queryParams } = require("../../../db/database");
+const { isUserAuthorizedForOwner, isValidSnowflake } = require("../../../autosecure/utils/security/authz");
+const { isSafeExternalHttpsUrl } = require("../../../autosecure/utils/security/urlGuard");
 
 module.exports = {
     name: "changepostservermodal",
     editautosecure: true,
     callback: async (client, interaction) => {
         try {
-            const [t, botnumber, ownerid] = interaction.customId.split("|");
+            const [t, botnumber, rawOwnerid] = interaction.customId.split("|");
+            const ownerid = isValidSnowflake(rawOwnerid) ? rawOwnerid : interaction.user.id;
+
+            const authorized = await isUserAuthorizedForOwner(client, interaction.user.id, ownerid, ["editautosecure", "admin"]);
+            if (!authorized) {
+                return interaction.reply({ content: "❌ You are not authorized to change this Post Server.", ephemeral: true });
+            }
 
             let postserver = interaction.components[0].components[0].value.trim();
 
@@ -21,9 +29,9 @@ module.exports = {
                 return interaction.update(settingsResponse);
             }
 
-            if (!isValidUrl(postserver)) {
+            if (!(await isSafeExternalHttpsUrl(postserver))) {
                 return interaction.update({
-                    content: `❌ Invalid URL! Please enter a valid Post Server URL.`,
+                    content: `❌ Invalid URL! Please enter a valid public HTTPS Post Server URL.`,
                     ephemeral: true
                 });
             }
@@ -39,19 +47,11 @@ module.exports = {
 
         } catch (error) {
             console.error("Error in changepostservermodal:", error);
-            return interaction.update({
-                content: `❌ An unexpected error occurred.`,
-                ephemeral: true
-            });
+            const errPayload = { content: `❌ An unexpected error occurred.`, ephemeral: true };
+            if (interaction.deferred || interaction.replied) {
+                return interaction.followUp(errPayload).catch(() => {});
+            }
+            return interaction.reply(errPayload).catch(() => {});
         }
-    }
-};
-
-const isValidUrl = (urlString) => {
-    try {
-        new URL(urlString);
-        return true;
-    } catch {
-        return false;
     }
 };

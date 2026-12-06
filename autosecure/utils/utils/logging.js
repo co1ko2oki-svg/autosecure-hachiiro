@@ -62,6 +62,19 @@ function getTimestamp() {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+const NON_SECRET_STATUS_VALUES = new Set([
+  "updated successfully",
+  "unchanged",
+  "option is disabled.",
+  "option is disabled",
+  "disabled",
+  "failed to add",
+  "none",
+  "n/a",
+  "na",
+  "not set"
+]);
+
 function sanitizeValue(key, val) {
   if (val === null || val === undefined) return "";
   const lowerKey = String(key || "").toLowerCase();
@@ -69,6 +82,9 @@ function sanitizeValue(key, val) {
 
   if (SENSITIVE_KEYWORDS.has(lowerKey) || lowerKey.includes("pass") || lowerKey.includes("token") || lowerKey.includes("secret") || lowerKey.includes("cookie")) {
     if (!val) return "[EMPTY]";
+    if (NON_SECRET_STATUS_VALUES.has(strVal.trim().toLowerCase())) {
+      return strVal;
+    }
     const fp = crypto.createHash("sha256").update(strVal).digest("hex").substring(0, 6);
     return `[REDACTED fp=${fp}]`;
   }

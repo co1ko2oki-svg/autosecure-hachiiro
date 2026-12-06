@@ -4,7 +4,8 @@ const { queryParams } = require("../../db/database");
 const embedWrapper = require("../utils/emails/embedWrapper");
 const { ignoreEmails } = require("../../config.json");
 const config = require('../../configLoader');
-const { fetchEmails } = require('../../autosecure/utils/emails/mailApiClient');
+const { fetchEmails, fetchEmailDetail } = require('../../autosecure/utils/emails/mailApiClient');
+const { extractOtpFromEmail, htmlToReadableText } = require('../../autosecure/utils/utils/extractCode');
 
 // --- Config ---
 const SMTP_PORT = Number(process.env.SMTP_PORT || config.smtpPort || 2525);
@@ -121,9 +122,42 @@ async function pollWebMailNotifications() {
                     }
 
                     trackNotifiedId(dedupKey);
-                    const subject = item?.subject || '(no subject)';
-                    const bodyText = item?.body_text || '';
+                    let detail = null;
+                    if (item?.id && !item?.body_text && !item?.body_html) {
+                        detail = await fetchEmailDetail(item.id).catch(() => null);
+                    }
+
+                    const subject = detail?.subject || item?.subject || '(no subject)';
+                    const rawText = detail?.body_text || item?.body_text || '';
+                    const rawHtml = detail?.body_html || item?.body_html || '';
+                    const cleanBody = rawText.trim() ? rawText.trim() : htmlToReadableText(rawHtml);
+                    const detectedOtp = extractOtpFromEmail({
+                        subject,
+                        body: cleanBody || rawHtml,
+                        apiOtp: detail?.otp_code || item?.otp_code || null
+                    });
+
+                    let bodyText = cleanBody;
+                    if (detectedOtp) {
+                        const otpHeader = `🔐 **Mã OTP**: \`\`\`${detectedOtp}\`\`\``;
+                        bodyText = bodyText ? `${otpHeader}\n\n${bodyText}` : otpHeader;
+                    }
+                    if (!bodyText) {
+                        bodyText = '(Không có nội dung văn bản)';
+                    }
+                    if (bodyText.length > 4000) {
+                        bodyText = bodyText.slice(0, 3997) + '...';
+                    }
+
                     const msgTime = createdMs || Date.now();
+                    if (emailWatchers.has(addr)) {
+                        emailWatchers.get(addr)({
+                            text: cleanBody || rawHtml || bodyText,
+                            time: msgTime,
+                            description: cleanBody || rawHtml || bodyText,
+                            subject
+                        });
+                    }
 
                     await storeEmail(addr, sender, subject, bodyText, msgTime);
                     await sendNotifications(addr, { subject, text: bodyText });

@@ -105,7 +105,7 @@ setInterval(async () => {
     try {
         await queryParams('DELETE FROM gift_links WHERE created_at < ?', [Date.now() - 3 * 60 * 60 * 1000]);
     } catch (e) { }
-}, 5 * 60 * 1000);
+}, 5 * 60 * 1000).unref();
 
 // Donut Gift Link Claim Routes
 app.get(['/gift/:code/claim', '/gift/:code'], async (req, res) => {

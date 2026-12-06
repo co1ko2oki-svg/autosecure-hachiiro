@@ -85,24 +85,29 @@ module.exports = async function mcextra(axios, usertoken, xuid, gtg, settings, u
         })()
     );
 
-    // Auto Ban Check across Hypixel, DonutSMP, and MCPVP whenever MC account & SSID are available (unless deferred until post-secure)
-    if (!options?.skipBancheck && ssid && checkmc(mc)) {
-        promises.push(
-            (async () => {
-                try {
-                    const allBan = await bancheck(ssid, 'all');
-                    applyBancheckResult(mcextra, allBan);
-                    console.log(`[AUTOSECURER] Auto bancheck result -> Hypixel: ${allBan.ban}, Donut: ${allBan.donutBan}, MCPVP: ${allBan.mcpvpBan}`);
-                } catch (err) {
-                    console.error(`[AUTOSECURER] Auto bancheck error:`, err);
-                }
-            })()
-        );
+    // Auto Ban Check across Hypixel, DonutSMP, and MCPVP BEFORE disablemultiplayer turns off Xbox Multiplayer
+    let bancheckPromise = null;
+    const bancheckEnabled = settings?.checkban !== 0 && settings?.checkban !== false;
+    if (!options?.skipBancheck && bancheckEnabled && ssid && checkmc(mc)) {
+        bancheckPromise = (async () => {
+            try {
+                await updateStatus(uid, "status", "Checking Minecraft server bans...").catch(() => {});
+                const allBan = await bancheck(ssid, 'all');
+                applyBancheckResult(mcextra, allBan);
+                console.log(`[AUTOSECURER] Auto bancheck result -> Hypixel: ${allBan.ban}, Donut: ${allBan.donutBan}, MCPVP: ${allBan.mcpvpBan}`);
+            } catch (err) {
+                console.error(`[AUTOSECURER] Auto bancheck error:`, err);
+            }
+        })();
+        promises.push(bancheckPromise);
     }
 
     if (settings.multiplayer && mxbl) {
         promises.push(
             (async () => {
+                if (bancheckPromise) {
+                    await bancheckPromise.catch(() => {});
+                }
                 console.log('Disabling Multiplayer!');
                 const result = await disablemultiplayer(mxbl);
                 if (result) {

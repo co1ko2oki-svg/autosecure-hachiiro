@@ -108,14 +108,13 @@ function attachGlobalProxy() {
 
                 try {
                     const idx = Math.floor(Math.random() * proxies.length);
-                    const [PROXY_HOST, PROXY_PORT, PROXY_USER, PROXY_PASS] = proxies[idx].split(":");
-                    const auth = PROXY_USER && PROXY_PASS ? `${encodeURIComponent(PROXY_USER)}:${encodeURIComponent(PROXY_PASS)}@` : "";
-                    const proxyUrlStr = `${auth}${PROXY_HOST}:${PROXY_PORT}`;
-                    const proxyUrl = proxyUrlStr.startsWith('http') || proxyUrlStr.startsWith('socks') ? proxyUrlStr : `http://${proxyUrlStr}`;
+                    const proxyUrl = config.formatProxyUrl(proxies[idx]);
+                    if (!proxyUrl) throw new Error('Invalid proxy entry');
                     const agent = getGlobalProxyAgent(proxyUrl);
-                    
+
                     axiosConfig.httpAgent = agent;
                     axiosConfig.httpsAgent = agent;
+                    axiosConfig.proxy = false;
                 } catch (error) {
                     console.error("[Global Axios Proxy] Error setting up proxy for request:", error);
                     axiosConfig.httpAgent = globalHttpAgent;

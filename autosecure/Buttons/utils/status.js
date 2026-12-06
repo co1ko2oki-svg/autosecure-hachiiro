@@ -15,9 +15,19 @@ module.exports = {
                 });
             }
 
+            const results = await queryParams("SELECT * FROM status WHERE uid = ?", [uid]);
+            if (!results || results.length === 0) {
+                return interaction.reply({
+                    content: `No status found for UID: ${uid}`,
+                    ephemeral: true,
+                });
+            }
+            const statusData = results[0];
+
             const isUserOwner = await isOwner(interaction.user.id);
             const isBotOwner = client.username && client.username === interaction.user.id;
-            let hasAccess = isUserOwner || isBotOwner;
+            const isInitiator = statusData.user_id && String(statusData.user_id) === String(interaction.user.id);
+            let hasAccess = isUserOwner || isBotOwner || isInitiator;
 
             if (!hasAccess) {
                 const ownRows = await queryParams("SELECT 1 FROM accountsbyuser WHERE uid = ? AND user_id = ?", [uid, interaction.user.id]);
@@ -39,15 +49,6 @@ module.exports = {
                 });
             }
 
-            const results = await queryParams("SELECT * FROM status WHERE uid = ?", [uid]);
-            if (!results || results.length === 0) {
-                return interaction.reply({
-                    content: `No status found for UID: ${uid}`,
-                    ephemeral: true,
-                });
-            }
-            const statusData = results[0];
-
             const emptyBox = '``` ```';
 
             const embed = new EmbedBuilder()
@@ -59,7 +60,8 @@ module.exports = {
                     { name: 'Secret Key', value: statusData.secretkey ? `\`\`\`${statusData.secretkey}\`\`\`` : emptyBox, inline: false },
                     { name: 'Primary Email', value: statusData.email ? `\`\`\`${statusData.email}\`\`\`` : emptyBox, inline: true },
                     { name: 'Security Email', value: statusData.secemail ? `\`\`\`${statusData.secemail}\`\`\`` : emptyBox, inline: true },
-                    { name: 'Password', value: statusData.password ? `\`\`\`${statusData.password}\`\`\`` : emptyBox, inline: false }
+                    { name: 'Password', value: statusData.password ? `\`\`\`${statusData.password}\`\`\`` : emptyBox, inline: false },
+                    { name: 'Status', value: statusData.status ? `\`\`\`${statusData.status}\`\`\`` : emptyBox, inline: false }
                 )
                 .setColor('#b2c7e0')
                 .setTimestamp();

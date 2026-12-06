@@ -6,6 +6,7 @@ const DEFAULT_ACTION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const SENSITIVE_ACTION_TYPES = new Set([
     "copyText",
     "copyrec",
+    "finishrec",
     "recsecure",
     "securedata",
     "ssid",
@@ -19,7 +20,8 @@ const SENSITIVE_ACTION_TYPES = new Set([
     "quarantinemc",
     "appeal",
     "tfa",
-    "auth"
+    "auth",
+    "changepostservermodal"
 ]);
 
 function isValidSnowflake(id) {

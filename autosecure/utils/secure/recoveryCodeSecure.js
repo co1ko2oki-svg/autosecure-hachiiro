@@ -1,4 +1,5 @@
 const HttpClient = require("../process/HttpClient");
+const { parseServerData } = require("../info/getCredentials");
 
 module.exports = async (email, recoveryCode, secEmail, password) => {
     console.log(`[recoveryCodeSecure] Recovery secure initiated`);
@@ -16,25 +17,7 @@ module.exports = async (email, recoveryCode, secEmail, password) => {
             return null;
         }
 
-        let serverData = null;
-        const match = data.data.match(/var\s+ServerData\s*=\s*({[\s\S]*?});/);
-        if (match) {
-            try {
-                serverData = JSON.parse(match[1]);
-            } catch (e) {
-                console.log(`Error parsing ServerData:`, e.message);
-            }
-        }
-
-        if (!serverData) {
-            const fallbackMatch = data.data.match(/var\s+ServerData\s*=\s*({.*?});/s);
-            if (fallbackMatch) {
-                try {
-                    serverData = JSON.parse(fallbackMatch[1]);
-                } catch (e) {}
-            }
-        }
-
+        const serverData = parseServerData(data.data);
         if (!serverData?.sRecoveryToken || !serverData?.apiCanary) {
             console.log(`Returning early cause of missing ServerData fields`);
             return null;
@@ -98,6 +81,7 @@ module.exports = async (email, recoveryCode, secEmail, password) => {
                         console.log(`Returning same!`);
                         return "same";
                     }
+                    console.log(`[recoveryCodeSecure] RecoverUser returned error code ${recoveryResponse.data.error.code}: ${recoveryResponse.data.error.description || ''}`);
                 }
 
                 if (recoveryResponse?.data?.apiCanary || recoveryResponse?.data?.recoveryCode) {

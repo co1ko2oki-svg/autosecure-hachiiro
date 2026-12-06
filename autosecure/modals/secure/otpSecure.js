@@ -1,11 +1,10 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
 const validEmail = require("../../utils/emails/validEmail");
 const login = require("../../utils/secure/login");
 const generateuid = require("../../utils/generateuid");
 const { queryParams } = require("../../../db/database");
 const mcregex = require("../../utils/utils/mcregex");
 const getCredentials = require("../../utils/info/getCredentials");
-const { loadUserSecureSettings, secureViaExtractedRecovery } = require("../../utils/secure/otpRecoveryFlow");
+const { loadUserSecureSettings, sendSecureStatusNotice, secureViaExtractedRecovery } = require("../../utils/secure/otpRecoveryFlow");
 
 module.exports = {
     name: "otpsecure",
@@ -49,21 +48,12 @@ module.exports = {
                 if (!host) continue;
 
                 const uid = await generateuid();
-                const embed = {
-                    title: "Logging in, extracting recovery code & re-securing...",
-                    color: 0x808080
-                };
-                const components = [
-                    new ActionRowBuilder().addComponents(
-                        new ButtonBuilder()
-                            .setCustomId(`status|${uid}`)
-                            .setLabel("⏳ Status")
-                            .setStyle(ButtonStyle.Primary)
-                    )
-                ];
-
-                await interaction.editReply({ embeds: [embed], components });
-                await interaction.user.send({ embeds: [embed], components }).catch(() => {});
+                await sendSecureStatusNotice(
+                    interaction,
+                    uid,
+                    "Logging in, extracting recovery code & re-securing...",
+                    `Target: \`${email}\` • UID: \`${uid}\``
+                );
 
                 await secureViaExtractedRecovery({
                     client,

@@ -64,6 +64,7 @@
 ### 🛡️ Enterprise Security & Cryptography
 - **SQLCipher AES-256 Database Encryption**: Full database encryption at rest with automated migration scripts (`npm run db:encrypt` / `npm run db:decrypt`).
 - **AES-256-GCM Secret Cipher**: Hardware-accelerated authenticated token encryption with random IV and auth tags.
+- **Anti-SSRF & Strict Access Control (IDOR Protection)**: Enforces HTTPS-only external post servers (blocking loopback, private RFC1918, and cloud metadata IPs via `urlGuard.js`), strict Discord webhook URL validation, and owner/sub-user permission checks (`authz.js`) on every action, button, and modal.
 - **Built-in Web Application Firewall (WAF)**: Filters malicious query strings, path traversal, SQL injection patterns, and invalid payloads.
 - **Global Intercept Logger Guard**: Patches `console.log`, `console.error`, and stdout/stderr streams to prevent tokens, passwords, and authorization headers from leaking into terminal outputs or PM2 logs.
 - **Network & Proxy Shielding**: Native SOCKS5 and HTTP/HTTPS proxy rotation with IPv4-first DNS prioritization (`dns.setDefaultResultOrder('ipv4first')`).
@@ -136,7 +137,7 @@
 │   ├── Handlers/          # Component interaction & event handlers
 │   ├── Buttons/           # Dynamic Discord button handlers
 │   ├── modals/            # Interactive modal response handlers
-│   └── utils/             # Modular utilities (XBL, Hypixel, Donut, WAF, logging)
+│   └── utils/             # Modular utilities (XBL, Hypixel, Donut, WAF, authz, urlGuard, logging)
 ├── db/                    # Database models, SQLCipher access & schema
 │   ├── database.db        # Encrypted SQLite database
 │   ├── db.js              # Database connection & SQLCipher key setup
@@ -152,7 +153,8 @@
 │   ├── encryptDatabase.js # Database migration: Plain SQLite -> SQLCipher AES-256
 │   ├── decryptDatabase.js # Database migration: SQLCipher AES-256 -> Plain SQLite
 │   ├── migrateDomain.js   # Dynamic domain migration script
-│   └── pm2-runner.js      # Robust cross-platform PM2 executor
+│   ├── pm2-runner.js      # Robust cross-platform PM2 executor
+│   └── securityRegressionTest.js # Security regression test suite (authz, IDOR, redaction)
 ├── servers/               # HTTP server implementations
 │   ├── backendServer.js   # REST API server with WAF and rate limiters
 │   └── frontendServer.js  # Static and dynamic web server
@@ -221,6 +223,8 @@ Edit `.env` to configure credentials and cryptographic keys:
 | `JWT_SECRET` | Secret key for signing dashboard session tokens | `high_entropy_jwt_key` |
 | `TOKEN_ENCRYPTION_KEY`| AES-256-GCM Master key for token encryption | `32_byte_hex_or_passphrase` |
 | `DB_ENCRYPTION_KEY` | SQLCipher AES-256 database encryption passphrase | `strong_db_passphrase_here` |
+| `MAIL_API_URL` | Base URL for custom mail inbox/domain API | `https://mail.hotwar.asia` |
+| `MAIL_API_KEY` | API key for authenticated Mail API calls | `your_mail_api_key` |
 | `ENABLE_DEBUG_DUMPS` | Output verbose debug files to `/debug` | `false` |
 | `ALLOW_INSECURE_TLS` | Allow self-signed TLS certificates (Dev only) | `false` |
 
@@ -234,6 +238,7 @@ Configure bot options, server ports, and administrator IDs in `config.json`:
   "owners": ["YOUR_DISCORD_USER_ID"],
   "backendPort": 5000,
   "frontendPort": 3667,
+  "apiPort": 8080,
   "trustedProxies": ["127.0.0.1", "loopback", "linklocal", "uniquelocal"]
 }
 ```
@@ -323,21 +328,23 @@ npm run pm2:stop
 | `npm run pm2:stop` | Stops all PM2 instances |
 | `npm run db:encrypt` | Migrates SQLite database to SQLCipher AES-256 |
 | `npm run db:decrypt` | Decrypts SQLCipher database back to plain SQLite |
-| `npm test` | Runs static syntax and syntax compilation test across all modules |
+| `npm test` | Runs static syntax and compilation checks across core modules |
+| `node scripts/securityRegressionTest.js` | Runs security regression tests (authz, IDOR, SQLi, log redaction) |
 
 ---
 
 ## 🛡 Security & Compliance
 
 - **Graceful Shutdown**: Unified listeners capture `SIGINT`, `SIGTERM`, and unhandled rejections to safely terminate active child processes, close database handles, and cleanly disconnect Discord gateways.
-- **Log Sanitation**: Sensitive parameters such as OAuth tokens, passwords, and private session cookies are automatically redacted before console output.
+- **Log Sanitation**: Sensitive parameters such as OAuth tokens, passwords, webhooks, and private session cookies are automatically redacted before console output (enforced regardless of `DISABLE_LOG_REDACTION`).
+- **SSRF & Payload Hardening**: Strict DNS/IP checks block internal/private endpoints on `postserver` and webhook settings; Express JSON/form bodies are capped at `20kb`.
 - **Safe Proxy Handling**: Configured with `edge` trust proxy to prevent IP spoofing when running behind Cloudflare or reverse proxies.
 
 ---
 
 ## 👤 Author & Credits
 
-- **Repository**: [autosecure-hachiiro](https://github.com/co1ko2oki-svg/autosecure-hachiiro)
+- **Repository**: [Hachiiro](https://github.com/co1ko2oki-svg/Hachiiro)
 - **Author**: Ryuu ([@co1ko2oki-svg](https://github.com/co1ko2oki-svg))
 - **Development**: **Built 100% with AI** *(100% AI-assisted design, implementation, refactoring, and security hardening)*
 

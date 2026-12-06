@@ -30,15 +30,30 @@ function buildBanSummary(acc) {
     return bans.join(", ");
 }
 
-const INACTIVE_SECRET_VALUES = new Set([
+const INACTIVE_SECRET_NORMALIZED = new Set([
     "",
     "disabled",
-    "option is disabled.",
-    "failed to add",
+    "optionisdisabled",
+    "failedtoadd",
     "none",
-    "not set",
-    "n/a"
+    "notset",
+    "na",
+    "n/a",
+    "couldntfind",
+    "couldn'tfind",
+    "couldntchange",
+    "couldn'tchange",
+    "locked",
+    "unauthed"
 ]);
+
+function isActiveSecretKey(value) {
+    const raw = String(value || "").trim().toLowerCase();
+    if (!raw) return false;
+    const compact = raw.replace(/[\s.!]+/g, "");
+    if (INACTIVE_SECRET_NORMALIZED.has(compact)) return false;
+    return true;
+}
 
 function buildAccountNote({ acc = null, extra = null, mc = null, secretkey = null } = {}) {
     const notes = [];
@@ -69,8 +84,7 @@ function buildAccountNote({ acc = null, extra = null, mc = null, secretkey = nul
         notes.push("gamepass");
     }
 
-    const secVal = String(secretkey || acc?.secretkey || "").trim().toLowerCase();
-    if (secVal && !INACTIVE_SECRET_VALUES.has(secVal)) {
+    if (isActiveSecretKey(secretkey || acc?.secretkey)) {
         notes.push("2fa");
     }
 

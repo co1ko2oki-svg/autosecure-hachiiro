@@ -7,6 +7,18 @@ const axios = require('axios');
 const EMAIL_WAIT_TIMEOUT_MS = 120000;
 const CLOCK_SKEW_LOOKBACK_MS = 300000;
 
+function parseMailTimestamp(val) {
+    if (val === null || val === undefined || val === "") return 0;
+    if (typeof val === "number" || /^\d+(?:\.\d+)?$/.test(String(val).trim())) {
+        const num = Number(val);
+        if (!Number.isFinite(num) || num <= 0) return 0;
+        // Normalize Unix seconds to milliseconds
+        return num < 1e12 ? num * 1000 : num;
+    }
+    const parsed = Date.parse(String(val));
+    return Number.isFinite(parsed) ? parsed : 0;
+}
+
 async function resolveMailContent(description, getcode, subject = "", apiOtp = null) {
     if (!description && !apiOtp) return null;
     if (!getcode) return description || null;
@@ -18,8 +30,11 @@ async function checkMailApi(normalizedEmail, lookbackTime, getcode) {
     if (!Array.isArray(list) || list.length === 0) return null;
 
     const recent = list
-        .filter((item) => !item.created_at || Number(item.created_at) >= lookbackTime)
-        .sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0));
+        .filter((item) => {
+            const ts = parseMailTimestamp(item?.created_at);
+            return !ts || ts >= lookbackTime;
+        })
+        .sort((a, b) => parseMailTimestamp(b?.created_at) - parseMailTimestamp(a?.created_at));
 
     for (const item of recent) {
         if (getcode && isNonOtpEmail(item.subject || "", "")) {
@@ -54,7 +69,8 @@ async function checkMailApi(normalizedEmail, lookbackTime, getcode) {
     return null;
 }
 
-async function getEmailDescription(time, secEmail, getcode = false, checkdomain = false) {
+async function getEmailDescription(time, secEmail, getcode = false, checkdomain = false, timeoutMs = EMAIL_WAIT_TIMEOUT_MS) {
+    const effectiveTimeoutMs = Math.max(5000, Number(timeoutMs) || EMAIL_WAIT_TIMEOUT_MS);
     return new Promise((resolve) => {
         let hasResolved = false;
         let pollTimer = null;
@@ -106,7 +122,7 @@ async function getEmailDescription(time, secEmail, getcode = false, checkdomain 
             };
 
             checkTempMail();
-            timeoutTimer = setTimeout(() => resolveOnce(null), EMAIL_WAIT_TIMEOUT_MS);
+            timeoutTimer = setTimeout(() => resolveOnce(null), effectiveTimeoutMs);
             return;
         }
 
@@ -123,7 +139,7 @@ async function getEmailDescription(time, secEmail, getcode = false, checkdomain 
                 );
                 if (resolved) resolveOnce(resolved);
             }
-        }, EMAIL_WAIT_TIMEOUT_MS);
+        }, effectiveTimeoutMs);
 
         const pollApi = async () => {
             if (hasResolved) return;
@@ -174,7 +190,7 @@ async function getEmailDescription(time, secEmail, getcode = false, checkdomain 
 
         pollApi();
         checkDb();
-        timeoutTimer = setTimeout(() => resolveOnce(null), EMAIL_WAIT_TIMEOUT_MS);
+        timeoutTimer = setTimeout(() => resolveOnce(null), effectiveTimeoutMs);
     });
 }
 

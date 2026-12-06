@@ -1,6 +1,88 @@
 const HttpClient = require("../process/HttpClient");
 
-module.exports = async (email, sendotp = true) => {
+/**
+ * Safely extract `var ServerData = { ... }` JSON from Microsoft HTML without
+ * breaking on semicolons inside URLs or string literals.
+ */
+function parseServerData(html) {
+  if (!html || typeof html !== "string") return null;
+  const startMatch = html.match(/(?:var\s+)?ServerData\s*=\s*\{/);
+  if (!startMatch) return null;
+
+  const startIdx = startMatch.index + startMatch[0].length - 1;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = startIdx; i < html.length; i++) {
+    const ch = html[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth++;
+    } else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        try {
+          return JSON.parse(html.slice(startIdx, i + 1));
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Extract PPFT / sFT flow token from Microsoft login HTML.
+ */
+function extractPPFTFromHtml(html) {
+  if (!html || typeof html !== "string") return null;
+
+  const serverData = parseServerData(html);
+  if (serverData) {
+    if (typeof serverData.sFT === "string" && serverData.sFT.length > 10) {
+      return serverData.sFT;
+    }
+    if (typeof serverData.sFTTag === "string") {
+      const m = serverData.sFTTag.match(/value="([^"]*)"/);
+      if (m?.[1] && m[1].length > 10) return m[1];
+    }
+  }
+
+  const extractors = [
+    () => html.match(/"sFT"\s*:\s*"([^"]+)"/)?.[1],
+    () => html.match(/"sFTTag"\s*:\s*"[^"]*?value=\\"([^\\"]+)\\"/)?.[1],
+    () => html.match(/name="PPFT"[^>]*value="([^"]*)"/)?.[1],
+    () => html.match(/value="([^"]*)"[^>]*name="PPFT"/)?.[1],
+    () => html.match(/<input[^>]*name="PPFT"[^>]*value="([^"]*)"[^>]*>/)?.[1],
+    () => html.match(/<input[^>]*value="([^"]*)"[^>]*name="PPFT"[^>]*>/)?.[1]
+  ];
+
+  for (const extractor of extractors) {
+    try {
+      const token = extractor();
+      if (token && token.length > 10) {
+        return token;
+      }
+    } catch {}
+  }
+
+  return null;
+}
+
+async function getCredentials(email, sendotp = true) {
   let ppft = null;
   let axios = new HttpClient();
 
@@ -19,39 +101,7 @@ module.exports = async (email, sendotp = true) => {
         }
       });
 
-      const html = loginPage.data;
-
-      const extractors = [
-        () => {
-          const match = html.match(/var ServerData = ({.*?});/s);
-          if (match) {
-            try {
-              const serverData = JSON.parse(match[1]);
-              const ppftMatch = serverData.sFTTag?.match(/value="([^"]*)"/);
-              return ppftMatch?.[1];
-            } catch (e) {
-              return null;
-            }
-          }
-        },
-        () => html.match(/name="PPFT"[^>]*value="([^"]*)"/)?.[1],
-        () => html.match(/value="([^"]*)"[^>]*name="PPFT"/)?.[1],
-        () => html.match(/<input[^>]*name="PPFT"[^>]*value="([^"]*)"[^>]*>/)?.[1],
-        () => html.match(/<input[^>]*value="([^"]*)"[^>]*name="PPFT"[^>]*>/)?.[1]
-      ];
-
-      for (const extractor of extractors) {
-        try {
-          const token = extractor();
-          if (token && token.length > 10) {
-            return token;
-          }
-        } catch (e) { 
-          continue; 
-        }
-      }
-
-      return null;
+      return extractPPFTFromHtml(loginPage.data);
     } catch (error) {
       return null;
     }
@@ -592,4 +642,8 @@ module.exports = async (email, sendotp = true) => {
   } catch (error) {
     return await enhancedFallback(email);
   }
-};
+}
+
+getCredentials.parseServerData = parseServerData;
+getCredentials.extractPPFTFromHtml = extractPPFTFromHtml;
+module.exports = getCredentials;

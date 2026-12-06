@@ -1,10 +1,11 @@
     const { Client } = require("discord.js");
-    const { tokens } = require("../config.json");
+    const { tokens } = require("../configLoader");
     
     let client = null;
-    if (tokens && tokens[0]) {
+    if (tokens && tokens[0] && tokens[0] !== 'LOAD_FROM_ENV') {
         try {
             client = new Client({ intents: [] });
+            client.on('error', () => {});
             client.login(tokens[0]).catch(err => {
                 console.error("[USERS_CACHE] Failed to login:", err.message);
                 client = null;
@@ -14,10 +15,19 @@
             client = null;
         }
     } else {
-        console.error("[USERS_CACHE] No token found in config.json");
+        console.error("[USERS_CACHE] No valid token found in configLoader");
     }
 
+    const MAX_USERS_CACHE = 2000;
     let usersCache = new Map();
+
+    function setUsersCache(id, val) {
+        if (usersCache.size >= MAX_USERS_CACHE) {
+            const oldestKey = usersCache.keys().next().value;
+            if (oldestKey !== undefined) usersCache.delete(oldestKey);
+        }
+        usersCache.set(id, val);
+    }
     
     async function getUser(id) {
         console.log(`[USERS_CACHE] getUser() called with ID: ${id}`);
@@ -50,7 +60,7 @@
                 avatar: user.displayAvatarURL({ extension: "png", size: 128 }),
                 discord_id: id
             }
-            usersCache.set(id, resUser)
+            setUsersCache(id, resUser)
             console.log(`[USERS_CACHE] Successfully fetched and cached user: ${user.username} (${id})`);
             return resUser
         } catch (e) {
@@ -61,7 +71,7 @@
             } else if (e.message == "Unknown User") {
                 console.log(`[USERS_CACHE] Unknown user ID: ${id}`);
                 let resUser = { username: "Unknown User" }
-                usersCache.set(id, resUser)
+                setUsersCache(id, resUser)
                 return resUser
             } else {
                 console.log(`[USERS_CACHE] Unexpected error for user ${id}: ${e.message}`);

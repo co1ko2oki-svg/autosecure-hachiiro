@@ -1,6 +1,7 @@
 const { queryParams } = require("../../../db/database");
 const { EmbedBuilder, StringSelectMenuBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const { getValidDomains, getRotateDomainLabel } = require("../emails/mailApiClient");
+const config = require("../../../configLoader");
 
 module.exports = async function autosecureMsg(botnumber, ownerid) {
     let settings = await queryParams(`SELECT * FROM autosecure WHERE user_id=? AND botnumber=?`, [ownerid, botnumber]);
@@ -20,13 +21,15 @@ module.exports = async function autosecureMsg(botnumber, ownerid) {
     settings = settings[0];
     const validDomains = getValidDomains();
     const rotateLabel = getRotateDomainLabel();
-    const needsReset = !settings.domain || settings.domain.includes('thapcamstore') || settings.domain.trim() === '' || (settings.domain.includes('Rotate') && settings.domain !== rotateLabel);
+    const lowerDomain = String(settings.domain || '').trim().toLowerCase();
+    const isValidSelected = validDomains.includes(lowerDomain);
+    const needsReset = !settings.domain || settings.domain.trim() === '' || (settings.domain.includes('Rotate') && settings.domain !== rotateLabel) || (!isValidSelected && !settings.domain.includes('Rotate'));
     if (needsReset) {
         queryParams(`UPDATE autosecure SET domain = ? WHERE user_id = ? AND botnumber = ?`, [rotateLabel, ownerid, botnumber]).catch(() => {});
         settings.domain = rotateLabel;
     }
 
-    const displayDomain = (!settings.domain || settings.domain.includes('thapcamstore') || (!validDomains.includes(settings.domain.toLowerCase()) && !settings.domain.includes('Rotate')))
+    const displayDomain = (!settings.domain || (!validDomains.includes(String(settings.domain).toLowerCase()) && !settings.domain.includes('Rotate')))
         ? rotateLabel
         : settings.domain;
 

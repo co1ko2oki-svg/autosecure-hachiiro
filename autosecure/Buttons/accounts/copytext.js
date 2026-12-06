@@ -9,7 +9,7 @@ module.exports = {
             const [, copyTextId] = (interaction.customId || "").split("|");
             const auth = await assertActionOwner(client, interaction, copyTextId, {
                 expectedType: "copyText",
-                requiredChildCols: ["viewaccounts", "admin"]
+                requiredChildCols: ["viewaccounts", "claiming", "admin"]
             });
 
             if (!auth.ok) {

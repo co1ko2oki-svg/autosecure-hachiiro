@@ -12,11 +12,11 @@ module.exports = async function getsecureinfo(settings) {
     const uniquePrefix = `${prefix}${generate(8).toLowerCase()}`;
     const password = generate(16);
 
-    // If user selected a specific valid domain, use it; if 'Rotate (4 Domains)' or 'thapcamstore', rotate across the 4 domains
+    // If user selected a specific valid domain, use it; if 'Rotate (...)' or 'xoay', rotate across active domains
     let targetDomain = null;
     if (settings?.domain) {
         const d = String(settings.domain).toLowerCase().trim();
-        if (!d.includes("rotate") && !d.includes("thapcamstore") && !d.includes("xoay")) {
+        if (!d.includes("rotate") && !d.includes("xoay")) {
             targetDomain = d;
         }
     }

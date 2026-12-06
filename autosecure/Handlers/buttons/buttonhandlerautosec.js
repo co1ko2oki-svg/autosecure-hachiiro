@@ -20,6 +20,7 @@ const path = require('path');
 const getbotnumber = require("../../../db/getbotnumber");
 const editphishermsg = require("../../utils/responses/editphishermsg");
 const autosecureMsg = require("../../utils/embeds/editautosecuremsg")
+const { isUserAuthorizedForOwner } = require("../../utils/security/authz");
 
 
 
@@ -252,7 +253,7 @@ async function handlePingToggle(client, interaction) {
     
     await client.queryParams(`UPDATE autosecure SET ping=? WHERE user_id=?`, [newPing, client.username]);
     
-    const isFeaturePanel = !interaction.message.embeds[0].title.includes("Admin");
+    const isFeaturePanel = !(interaction.message?.embeds?.[0]?.title || "").includes("Admin");
     const newMessage = await listSettings(client, client.username, isFeaturePanel);
     await interaction.update(newMessage);
 }
@@ -265,13 +266,17 @@ async function handlePrimaryCycle(client, interaction) {
 
     await client.queryParams(`UPDATE autosecure SET changeprimary = ? WHERE user_id = ?`, [newValue, client.username]);
 
-    const isFeaturePanel = !interaction.message.embeds[0].title.includes("Admin");
+    const isFeaturePanel = !(interaction.message?.embeds?.[0]?.title || "").includes("Admin");
     const newMessage = await listSettings(client, client.username, isFeaturePanel);
     await interaction.update(newMessage);
 }
 
 
 async function handleAfterSecureSelect(interaction, botnumber, ownerid) {
+    const authorized = await isUserAuthorizedForOwner(interaction.client, interaction.user.id, ownerid, ["editphisher", "admin"]);
+    if (!authorized) {
+        return interaction.reply({ content: "❌ You do not have permission to change after-secure settings.", ephemeral: true });
+    }
     const selectedValue = interaction.values[0];
 
     if (selectedValue === 'role') {
@@ -529,10 +534,15 @@ async function handlechangeusers(client, interaction, params, selectedValues) {
         await interaction.update(updatedMsg);
     } catch (error) {
         console.error("Error handling user settings change:", error);
-        await interaction.reply({
+        const errPayload = {
             content: "An error occurred while updating user permissions.",
             ephemeral: true
-        });
+        };
+        if (interaction.deferred || interaction.replied) {
+            await interaction.followUp(errPayload).catch(() => {});
+        } else {
+            await interaction.reply(errPayload).catch(() => {});
+        }
     }
 }
 

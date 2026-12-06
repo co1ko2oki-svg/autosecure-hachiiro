@@ -3,6 +3,7 @@ const eventHandler = require("./Handlers/eventHandler");
 const { queryParams } = require("../db/database.js");
 const { ActivityType } = require("discord.js");
 const { tablesbotnumber, tablesclientid } = require("../db/gettablesarray.js");
+const { registerClient } = require("./utils/process/gracefulShutdown");
 
 module.exports = async (token, username, d = 1, dmmode = false) => {
 try {
@@ -24,6 +25,9 @@ try {
     Initialize Client with new botnumber
     */
     const client = new discord.Client(clientOptions);
+    client.on('error', (err) => console.error(`[Bot ${d} CLIENT ERROR]`, err?.message || err));
+    client.on('shardError', (err) => console.warn(`[Bot ${d} SHARD ERROR]`, err?.message || err));
+    registerClient(client);
     client.username = username;
     client.botnumber = d; 
     client.isuserbot = true;
@@ -36,6 +40,7 @@ try {
 
 client.queryParams = async (query, params = [], method = "all") => {
   const normalizedQuery = query.replace(/\s+/g, ' ').trim();
+  query = normalizedQuery;
   const command = normalizedQuery.split(' ')[0].toUpperCase();
   let table = null;
   if (command === "SELECT" || command === "DELETE") {

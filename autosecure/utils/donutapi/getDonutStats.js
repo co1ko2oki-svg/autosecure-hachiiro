@@ -1,5 +1,14 @@
 const memoryCache = new Map();
 const CACHE_TTL = 10 * 60 * 1000; // 10 minutes
+const MAX_CACHE_SIZE = 2000;
+
+function setCache(key, value) {
+    if (memoryCache.size >= MAX_CACHE_SIZE && !memoryCache.has(key)) {
+        const oldestKey = memoryCache.keys().next().value;
+        if (oldestKey !== undefined) memoryCache.delete(oldestKey);
+    }
+    memoryCache.set(key, value);
+}
 
 function parseFormattedNumber(val) {
     if (!val) return 0;
@@ -119,8 +128,11 @@ async function getDonutStats(ign) {
 
     // 1. Check RAM cache
     const cached = memoryCache.get(ignKey);
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
-        return cached.data;
+    if (cached) {
+        if (Date.now() - cached.timestamp < CACHE_TTL) {
+            return cached.data;
+        }
+        memoryCache.delete(ignKey);
     }
 
     try {
@@ -162,7 +174,7 @@ async function getDonutStats(ign) {
                                 smp: "DonutSMP",
                                 hasData: true
                             };
-                            memoryCache.set(ignKey, { timestamp: Date.now(), data: result });
+                            setCache(ignKey, { timestamp: Date.now(), data: result });
                             return result;
                         }
                     } catch {}
@@ -171,7 +183,7 @@ async function getDonutStats(ign) {
                 // Parse HTML
                 const parsed = parseDonutStatsHtml(text, cleanIgn);
                 if (parsed && parsed.hasData) {
-                    memoryCache.set(ignKey, { timestamp: Date.now(), data: parsed });
+                    setCache(ignKey, { timestamp: Date.now(), data: parsed });
                     return parsed;
                 }
             } catch (err) {
@@ -195,7 +207,7 @@ async function getDonutStats(ign) {
         smp: "DonutSMP",
         hasData: false
     };
-    memoryCache.set(ignKey, { timestamp: Date.now(), data: fallback });
+    setCache(ignKey, { timestamp: Date.now(), data: fallback });
     return fallback;
 }
 

@@ -138,6 +138,14 @@ module.exports = async function aliasses(
     const verifiedNewEmail = typeof addResult === "string" ? addResult.toLowerCase() : expectedNewEmail;
 
     // 2. Make Primary & Verify on Server
+    // addAlias rotates server tokens, so pass the freshest post-add canary if available
+    let freshCanaryForPrimary = initial?.apiCanary || apicanary;
+    try {
+      const postAddState = await getAliases(axios);
+      if (postAddState?.apiCanary) freshCanaryForPrimary = postAddState.apiCanary;
+      else if (postAddState?.canary) freshCanaryForPrimary = postAddState.canary;
+    } catch (_) {}
+
     logAliasEvent("ALIAS_WORKFLOW", {
       requestId: rootReqId,
       step: "MAKE_PRIMARY",
@@ -148,7 +156,7 @@ module.exports = async function aliasses(
     const isPrimarySuccess = await makePrimary(
       axios,
       verifiedNewEmail,
-      initial?.apiCanary || apicanary,
+      freshCanaryForPrimary,
       2,
       rootReqId,
       false,
@@ -158,22 +166,25 @@ module.exports = async function aliasses(
     let primarySuccess = isPrimarySuccess;
     if (!primarySuccess) {
       // makePrimary reported failure. Before rolling back, re-verify the
-      // authoritative server state: the mutation may have actually succeeded
-      // while only the verification step failed (e.g. transient network error).
-      let actualPrimary = null;
-      try {
-        const recheck = await getAliases(axios);
-        actualPrimary = normalizeEmail(recheck?.primary);
-      } catch (_) {}
-
-      if (actualPrimary && isSameEmail(actualPrimary, verifiedNewEmail)) {
-        primarySuccess = true;
-        logAliasEvent("ALIAS_WORKFLOW", {
-          requestId: rootReqId,
-          step: "MAKE_PRIMARY",
-          status: "STATE_VERIFIED",
-          message: `Re-verified: ${verifiedNewEmail} is authoritative primary despite makePrimary returning false`
-        });
+      // authoritative server state (with a short propagation pause if needed)
+      // so eventual-consistency lag never deletes a newly promoted primary alias.
+      for (let checkAttempt = 0; checkAttempt < 2 && !primarySuccess; checkAttempt++) {
+        if (checkAttempt > 0) {
+          await new Promise((res) => setTimeout(res, 1200));
+        }
+        try {
+          const recheck = await getAliases(axios);
+          const actualPrimary = normalizeEmail(recheck?.primary);
+          if (actualPrimary && isSameEmail(actualPrimary, verifiedNewEmail)) {
+            primarySuccess = true;
+            logAliasEvent("ALIAS_WORKFLOW", {
+              requestId: rootReqId,
+              step: "MAKE_PRIMARY",
+              status: "STATE_VERIFIED",
+              message: `Re-verified: ${verifiedNewEmail} is authoritative primary despite makePrimary returning false`
+            });
+          }
+        } catch (_) {}
       }
     }
 
@@ -256,6 +267,7 @@ module.exports = async function aliasses(
         message: `MakePrimary failed; rolling back alias ${verifiedNewEmail}`
       });
 
+      let rollbackAliases = Array.from(initialAliases).filter(Boolean);
       try {
         const rollbackState = await getAliases(axios);
         const rollbackCanary = rollbackState?.apiCanary || rollbackState?.formCanary || null;
@@ -269,6 +281,11 @@ module.exports = async function aliasses(
             ? `Rolled back alias ${verifiedNewEmail} successfully`
             : `Failed to rollback alias ${verifiedNewEmail} — manual cleanup may be required`
         });
+
+        const afterRollback = await getAliases(axios).catch(() => null);
+        if (afterRollback?.aliases && Array.isArray(afterRollback.aliases) && afterRollback.aliases.length > 0) {
+          rollbackAliases = afterRollback.aliases.map(normalizeEmail).filter(Boolean);
+        }
       } catch (rollbackErr) {
         logAliasEvent("ALIAS_WORKFLOW", {
           requestId: rootReqId,
@@ -281,7 +298,8 @@ module.exports = async function aliasses(
       acc.email = initialPrimary;
       await Promise.allSettled([
         updateStatus(uid, "email", acc.email),
-        updateExtraInformation(uid, "primary", acc.email)
+        updateExtraInformation(uid, "primary", acc.email),
+        updateExtraInformation(uid, "aliases", JSON.stringify(rollbackAliases.length > 0 ? rollbackAliases : (acc.email ? [acc.email] : [])))
       ]);
     }
   } else {

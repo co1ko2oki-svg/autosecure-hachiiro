@@ -1,6 +1,6 @@
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require("discord.js");
 const { queryParams } = require("../../../db/database");
-const config = require("../../../config.json");
+const config = require("../../../configLoader");
 const { codeblock } = require("../../../autosecure/utils/process/helpers");
 const { parsePurchases } = require("../../utils/info/parsePurchases");
 const { isAccountAuthorized } = require("../../utils/security/authz");

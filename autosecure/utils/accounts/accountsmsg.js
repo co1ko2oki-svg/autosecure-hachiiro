@@ -12,11 +12,12 @@ module.exports = async (id, current, uid = null) => {
         .setColor(0x808080);
     
     // Only set footer if text is not null/empty
-    if (footer.text && footer.text.trim() !== '') {
-        embed.setFooter({
-            text: footer.text,
-            iconURL: footer.icon_url
-        });
+    if (footer?.text && footer.text.trim() !== '') {
+        const footerPayload = { text: footer.text };
+        if (typeof footer.icon_url === 'string' && /^https?:\/\//i.test(footer.icon_url.trim())) {
+            footerPayload.iconURL = footer.icon_url.trim();
+        }
+        embed.setFooter(footerPayload);
     }
     // Note: Discord requires text property for footer, so we skip footer entirely if no text
 

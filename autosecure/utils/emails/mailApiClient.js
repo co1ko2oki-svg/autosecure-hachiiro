@@ -1,8 +1,12 @@
-const config = require("../../../config.json");
+const config = require("../../../configLoader");
 
 const DEFAULT_DOMAINS = [
+    "hotwar.asia",
+    "thapcamstore.click",
+    "phatndt.fun",
+    "arychi.xyz",
     "donuttsmp.store",
-    "arychi.xyz"
+    "hotwar.top"
 ];
 
 const API_BASE_URL = (
@@ -81,7 +85,7 @@ async function getAvailableDomains() {
 let domainRotationCounter = 0;
 
 /**
- * Rotates strictly across the 4 active domains in round-robin sequence.
+ * Rotates strictly across active configured domains in round-robin sequence.
  */
 async function getRotatedDomain() {
     const domains = await getAvailableDomains();
@@ -92,7 +96,7 @@ async function getRotatedDomain() {
 }
 
 /**
- * Randomly select 1 domain out of the 4 active domains.
+ * Selects next domain in active rotation sequence.
  */
 async function getRandomDomain() {
     return getRotatedDomain();
@@ -102,7 +106,7 @@ async function getRandomDomain() {
  * Create a new security mailbox on mail.hotwar.asia
  * @param {Object} options
  * @param {string} options.prefix - Prefix for the email address
- * @param {string} [options.domain] - Optional specific domain. If not specified or if 'rotate'/'thapcamstore', strictly rotates among the 4 active domains.
+ * @param {string} [options.domain] - Optional specific domain. If not specified or 'rotate'/'xoay', rotates among active configured domains.
  * @param {string} options.password - Password for the mailbox
  * @returns {Promise<{success: boolean, email: string, domain: string, password: string}>}
  */
@@ -115,9 +119,8 @@ async function createSecurityMailbox({ prefix, domain, password }) {
 
     let targetDomain = domain ? String(domain).trim().toLowerCase() : null;
 
-    // Strict security check: NEVER allow thapcamstore or external unlisted domains.
-    // If domain is null, "rotate", "thapcamstore.click", or unknown, rotate among the 4 valid domains!
-    if (!targetDomain || targetDomain.includes("rotate") || targetDomain.includes("thapcamstore") || !validDomains.includes(targetDomain)) {
+    // Strict check: only allow configured/API-active domains; rotate when empty/rotate/unknown
+    if (!targetDomain || targetDomain.includes("rotate") || targetDomain.includes("xoay") || !validDomains.includes(targetDomain)) {
         targetDomain = await getRotatedDomain();
     }
 
@@ -198,9 +201,12 @@ async function fetchEmails(email) {
 
         if (res.ok) {
             const data = await res.json();
-            if (Array.isArray(data)) {
-                return data;
-            }
+            if (Array.isArray(data)) return data;
+            if (Array.isArray(data?.mails)) return data.mails;
+            if (Array.isArray(data?.emails)) return data.emails;
+            if (Array.isArray(data?.data)) return data.data;
+        } else {
+            console.warn(`[MAIL_API] fetchEmails HTTP ${res.status} for ${normalizedEmail}`);
         }
     } catch (err) {
         console.warn(`[MAIL_API] fetchEmails error for ${email}:`, err.message);

@@ -3,22 +3,23 @@ const { roleid } = require('../../../config.json'); // Make sure config.json has
 
 module.exports = {
     name: "sendupdate",
+    ownerOnly: true,
     callback: async (client, interaction) => {
         try {
+            await interaction.deferReply({ ephemeral: true });
+
             // Extract channel ID from custom ID (format: "sendupdate|CHANNEL_ID")
             const customIdParts = interaction.customId.split('|');
             if (customIdParts.length < 2) {
-                return interaction.reply({
-                    content: "Invalid interaction format. Channel ID missing.",
-                    ephemeral: true
+                return interaction.editReply({
+                    content: "Invalid interaction format. Channel ID missing."
                 });
             }
             
             const channelId = customIdParts[1];
             if (!channelId) {
-                return interaction.reply({
-                    content: "Channel ID is missing from the interaction.",
-                    ephemeral: true
+                return interaction.editReply({
+                    content: "Channel ID is missing from the interaction."
                 });
             }
 
@@ -48,9 +49,8 @@ module.exports = {
             // Create and send embed with role ping
             const channel = await client.channels.fetch(channelId);
             if (!channel) {
-                return interaction.reply({
-                    content: "Could not find the specified channel.",
-                    ephemeral: true
+                return interaction.editReply({
+                    content: "Could not find the specified channel."
                 });
             }
 
@@ -72,9 +72,8 @@ module.exports = {
                 }]
             });
 
-            return interaction.reply({
-                content: `Update sent to <#${channelId}> with role ping!`,
-                ephemeral: true
+            return interaction.editReply({
+                content: `Update sent to <#${channelId}> with role ping!`
             });
 
         } catch (error) {
@@ -89,10 +88,9 @@ module.exports = {
                 errorMessage = "Role not found. Please check the role ID in config.";
             }
             
-            return interaction.reply({
-                content: errorMessage,
-                ephemeral: true
-            });
+            return interaction.editReply({
+                content: errorMessage
+            }).catch(() => {});
         }
     }
 };

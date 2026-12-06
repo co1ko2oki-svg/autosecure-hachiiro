@@ -16,6 +16,7 @@ module.exports = {
   ],
   userOnly: true,
   async execute(client, interaction) {
+    await interaction.deferReply({ ephemeral: true })
     const input = interaction.options.getString("username")
 
     function isUUID(str) {
@@ -24,7 +25,7 @@ module.exports = {
 
     async function getUUID(username) {
       try {
-        const res = await axios.get(`https://api.mojang.com/users/profiles/minecraft/${username}`)
+        const res = await axios.get(`https://api.mojang.com/users/profiles/minecraft/${username}`, { timeout: 5000 })
         return res.data?.id || null
       } catch {
         return null
@@ -33,7 +34,7 @@ module.exports = {
 
     async function getUsernameFromUUID(uuid) {
       try {
-        const res = await axios.get(`https://sessionserver.mojang.com/session/minecraft/profile/${uuid}`)
+        const res = await axios.get(`https://sessionserver.mojang.com/session/minecraft/profile/${uuid}`, { timeout: 5000 })
         return res.data?.name || null
       } catch {
         return null
@@ -46,7 +47,7 @@ module.exports = {
     if (!isUUID(input)) {
       const convertedUUID = await getUUID(input)
       if (!convertedUUID) {
-        await interaction.reply({ content: `Couldn't fetch UUID for \`${input}\`.`, ephemeral: true })
+        await interaction.editReply({ content: `Couldn't fetch UUID for \`${input}\`.` })
         return
       }
       uuid = convertedUUID
@@ -58,7 +59,7 @@ module.exports = {
     const status = await checkIfUserIsOnline(uuid)
 
     if (!status) {
-      await interaction.reply({ content: `Couldn't fetch status for \`${name}\`.`, ephemeral: true })
+      await interaction.editReply({ content: `Couldn't fetch status for \`${name}\`.` })
       return
     }
 
@@ -66,9 +67,8 @@ module.exports = {
       ? `${name} is currently online playing ${status.game || "an unknown game"}.`
       : `${name} is currently offline.`
 
-    await interaction.reply({
-      content: statusText,
-      ephemeral: true
+    await interaction.editReply({
+      content: statusText
     })
   }
 }

@@ -7,6 +7,7 @@ const {
 } = require('discord.js');
 const { queryParams } = require('../../../db/database');
 const { getValidDomains, getRotateDomainLabel } = require('../emails/mailApiClient');
+const config = require('../../../configLoader');
 
 module.exports = async (username) => {
     const validDomains = getValidDomains();
@@ -18,12 +19,12 @@ module.exports = async (username) => {
         settings = await queryParams(`SELECT * FROM secureconfig WHERE user_id=?`, [username]);
     }
     settings = settings[0];
-    if (!settings.domain || settings.domain.includes('thapcamstore') || settings.domain.trim() === '' || (settings.domain.includes('Rotate') && settings.domain !== rotateLabel)) {
+    if (!settings.domain || settings.domain.trim() === '' || (settings.domain.includes('Rotate') && settings.domain !== rotateLabel) || (!validDomains.includes(String(settings.domain).toLowerCase()) && !settings.domain.includes('Rotate'))) {
         await queryParams(`UPDATE secureconfig SET domain = ? WHERE user_id = ?`, [rotateLabel, username]).catch(() => {});
         settings.domain = rotateLabel;
     }
 
-    const displayDomain = (!settings.domain || settings.domain.includes('thapcamstore') || (!validDomains.includes(settings.domain.toLowerCase()) && !settings.domain.includes('Rotate')))
+    const displayDomain = (!settings.domain || (!validDomains.includes(settings.domain.toLowerCase()) && !settings.domain.includes('Rotate')))
         ? rotateLabel
         : settings.domain;
 

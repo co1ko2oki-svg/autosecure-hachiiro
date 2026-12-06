@@ -118,7 +118,7 @@ async function initializeController() {
                     emailHandler.initialize(client);
 
                     setBotPresenceAndStatus();
-                    setInterval(setBotPresenceAndStatus, 300000);
+                    setInterval(setBotPresenceAndStatus, 300000).unref();
 
                     initializeNotificationSystem(client);
 

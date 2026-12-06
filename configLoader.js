@@ -52,26 +52,37 @@ function loadConfig() {
         config.notifierWebhook = '';
     }
 
+    // Proxy Toggle Override
+    if (process.env.USE_PROXY !== undefined && String(process.env.USE_PROXY).trim() !== '') {
+        config.useproxy = String(process.env.USE_PROXY).trim().toLowerCase() === 'true' || String(process.env.USE_PROXY).trim() === '1';
+    }
+
     // HTTP Proxies
     const loadedProxies = [];
-    if (process.env.PROXY_1) loadedProxies.push(process.env.PROXY_1);
-    if (process.env.PROXY_2) loadedProxies.push(process.env.PROXY_2);
-    if (process.env.PROXY_3) loadedProxies.push(process.env.PROXY_3);
+    for (let i = 1; i <= 10; i++) {
+        if (process.env[`PROXY_${i}`]) loadedProxies.push(process.env[`PROXY_${i}`]);
+    }
+    if (process.env.PROXY_LIST) {
+        String(process.env.PROXY_LIST).split(/[\n,;]+/).map(s => s.trim()).filter(Boolean).forEach(p => loadedProxies.push(p));
+    }
 
     if (loadedProxies.length > 0) {
-        config.proxy = loadedProxies;
+        config.proxy = [...new Set(loadedProxies)];
     } else if (Array.isArray(config.proxy)) {
         config.proxy = config.proxy.filter(p => p && p !== 'LOAD_FROM_ENV');
     }
 
     // SOCKS Proxies
     const loadedSocks = [];
-    if (process.env.SOCKS_PROXY_1) loadedSocks.push(process.env.SOCKS_PROXY_1);
-    if (process.env.SOCKS_PROXY_2) loadedSocks.push(process.env.SOCKS_PROXY_2);
-    if (process.env.SOCKS_PROXY_3) loadedSocks.push(process.env.SOCKS_PROXY_3);
+    for (let i = 1; i <= 10; i++) {
+        if (process.env[`SOCKS_PROXY_${i}`]) loadedSocks.push(process.env[`SOCKS_PROXY_${i}`]);
+    }
+    if (process.env.SOCKS_PROXY_LIST) {
+        String(process.env.SOCKS_PROXY_LIST).split(/[\n,;]+/).map(s => s.trim()).filter(Boolean).forEach(p => loadedSocks.push(p));
+    }
 
     if (loadedSocks.length > 0) {
-        config.socksproxy = loadedSocks;
+        config.socksproxy = [...new Set(loadedSocks)];
     } else if (Array.isArray(config.socksproxy)) {
         config.socksproxy = config.socksproxy.filter(p => p && p !== 'LOAD_FROM_ENV');
     }
@@ -184,9 +195,31 @@ function validateStartupConfig(targetConfig = config, env = process.env, { stric
     return { ok: errors.length === 0 && warnings.length === 0, errors, warnings };
 }
 
+/**
+ * Normalize a proxy entry (`host:port:user:pass`, `host:port`, or full URL) into a proxy URL.
+ */
+function formatProxyUrl(raw, defaultProtocol = 'http') {
+    const proto = typeof defaultProtocol === 'string' && /^[a-z][a-z0-9+.-]*$/i.test(defaultProtocol) ? defaultProtocol : 'http';
+    const s = String(raw || '').trim();
+    if (!s || s === 'LOAD_FROM_ENV') return null;
+    if (/^(https?|socks[45]?):\/\//i.test(s)) return s;
+    const parts = s.split(':');
+    if (parts.length >= 4) {
+        const [host, port, user, ...rest] = parts;
+        const pass = rest.join(':');
+        if (!host || !port) return null;
+        return `${proto}://${encodeURIComponent(user)}:${encodeURIComponent(pass)}@${host}:${port}`;
+    }
+    if (parts.length === 2 && parts[0] && parts[1]) {
+        return `${proto}://${parts[0]}:${parts[1]}`;
+    }
+    return null;
+}
+
 // Auto-load configuration on require
 loadConfig();
 
 module.exports = config;
 module.exports.loadConfig = loadConfig;
 module.exports.validateStartupConfig = validateStartupConfig;
+module.exports.formatProxyUrl = formatProxyUrl;

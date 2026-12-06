@@ -142,11 +142,11 @@ const featureMenu = new StringSelectMenuBuilder()
 
     row3.addComponents(
         new ButtonBuilder()
-            .setCustomId(`showpfp|${client.user.username}`)
+            .setCustomId(`showpfp|${client.username}`)
             .setLabel(`Show PFP`)
             .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
-            .setCustomId('posttoserver')
+            .setCustomId(`postserver|${client.botnumber}|${client.username}`)
             .setLabel('Post to server')
             .setStyle(ButtonStyle.Primary),
         new ButtonBuilder()
@@ -383,7 +383,7 @@ const featureMenu = new StringSelectMenuBuilder()
                         const { getValidDomains, getRotateDomainLabel } = require("../emails/mailApiClient");
                         const validD = getValidDomains();
                         const rotL = getRotateDomainLabel();
-                        return (!settings.domain || settings.domain.includes('thapcamstore') || (!validD.includes(settings.domain.toLowerCase()) && !settings.domain.includes('Rotate')) || (settings.domain.includes('Rotate') && settings.domain !== rotL)) ? rotL : settings.domain;
+                        return (!settings.domain || (!validD.includes(settings.domain.toLowerCase()) && !settings.domain.includes('Rotate')) || (settings.domain.includes('Rotate') && settings.domain !== rotL)) ? rotL : settings.domain;
                     })()}`,
                     inline: true
                 }
@@ -392,7 +392,7 @@ const featureMenu = new StringSelectMenuBuilder()
             const { getValidDomains, getRotateDomainLabel } = require("../emails/mailApiClient");
             const validDomains = getValidDomains();
             const rotateLabel = getRotateDomainLabel();
-            const securityEmailDomain = (!settings.domain || settings.domain.includes('thapcamstore') || settings.domain === 'oldward.lol' || (!validDomains.includes(settings.domain.toLowerCase()) && !settings.domain.includes('Rotate')) || (settings.domain.includes('Rotate') && settings.domain !== rotateLabel))
+            const securityEmailDomain = (!settings.domain || settings.domain === 'oldward.lol' || (!validDomains.includes(settings.domain.toLowerCase()) && !settings.domain.includes('Rotate')) || (settings.domain.includes('Rotate') && settings.domain !== rotateLabel))
                 ? rotateLabel
                 : settings.domain;
             const verificationMode = settings.verification_type === 0

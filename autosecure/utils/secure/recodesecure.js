@@ -540,7 +540,7 @@ module.exports = async (host, settings, uid, username = null, options = {}) => {
 
     parallelNonConflicting.push((async () => {
         try {
-            const extramc = await mcextra(axios, refresh, acc.xuid, acc.gtg, settings, settings.user_id, uid, acc.loginCookie, acc.ssid, acc.mc, acc.oldName, optionalusername, username, mxbl, { skipBancheck: true });
+            const extramc = await mcextra(axios, refresh, acc.xuid, acc.gtg, settings, settings.user_id, uid, acc.loginCookie, acc.ssid, acc.mc, acc.oldName, optionalusername, username, mxbl);
             if (extramc?.newign && extramc.newign !== "Couldn't find!") {
                 acc.newName = extramc.newign;
             } else if (!acc.oldName || acc.oldName === "Couldn't find!") {
@@ -775,8 +775,9 @@ module.exports = async (host, settings, uid, username = null, options = {}) => {
     // console.log(JSON.stringify(extrainfodata[0]));
 
 
-    // Post-secure Step: Run Minecraft bancheck ONLY AFTER all securing steps have completed
-    if (acc.ssid && acc.ssid !== "No Minecraft!" && acc.ssid !== "Couldn't Get!" && checkmc(acc.mc)) {
+    // Fallback bancheck ONLY if mcextra didn't already run it and multiplayer wasn't disabled
+    const bancheckEnabled = settings?.checkban !== 0 && settings?.checkban !== false;
+    if (!acc.banchecked && bancheckEnabled && !settings?.multiplayer && acc.ssid && acc.ssid !== "No Minecraft!" && acc.ssid !== "Couldn't Get!" && checkmc(acc.mc)) {
         try {
             await updateStatus(uid, "status", "Checking Minecraft server bans...").catch(() => {});
             const allBan = await bancheck(acc.ssid, "all");
@@ -796,7 +797,8 @@ module.exports = async (host, settings, uid, username = null, options = {}) => {
         updateExtraInformation(uid, "ssid", acc.ssid),
         updateExtraInformation(uid, "capes", JSON.stringify(acc.capes || [])),
         updateExtraInformation(uid, "username", acc.newName),
-        updateExtraInformation(uid, "baninfo", banSummary)
+        updateExtraInformation(uid, "baninfo", banSummary),
+        updateStatus(uid, "status", "Completed").catch(() => {})
     ]);
 
 

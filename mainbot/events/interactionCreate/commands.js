@@ -1,8 +1,9 @@
 const getLocalCmds = require('../../utils/getLocalCmds');
 const access = require('../../../db/access');
 const isOwner = require("../../../db/isOwner");
-const { owners, discordServer, shoplink } = require("../../../config.json");
-const config = require("../../../config.json");
+const { owners, discordServer, shoplink } = require("../../../configLoader");
+const config = require("../../../configLoader");
+const isValidHttpUrl = (u) => typeof u === 'string' && /^https?:\/\//i.test(u.trim());
 const { join } = require("path");
 const { EmbedBuilder, ButtonBuilder, ButtonStyle, ActionRowBuilder } = require('discord.js');
 const isblacklisted = require('../../../db/blacklist');
@@ -75,17 +76,21 @@ module.exports = async (client, interaction) => {
         // Check user permissions from userperms
         for (const [cmdProp, { permission: dbPermission, description }] of Object.entries(userperms)) {
             if (cmdObj[cmdProp] && !(await checkAccess())) {
-                const button1 = new ButtonBuilder()
-                    .setLabel('Buy license')
-                    .setStyle(ButtonStyle.Link)
-                    .setURL(config.shoplink);
-
-                const button2 = new ButtonBuilder()
-                    .setLabel('Join Server')
-                    .setCustomId('joinserver')
-                    .setStyle(ButtonStyle.Primary);
-
-                const row = new ActionRowBuilder().addComponents(button1, button2);
+                const row = new ActionRowBuilder();
+                if (isValidHttpUrl(config.shoplink)) {
+                    row.addComponents(
+                        new ButtonBuilder()
+                            .setLabel('Buy license')
+                            .setStyle(ButtonStyle.Link)
+                            .setURL(config.shoplink)
+                    );
+                }
+                row.addComponents(
+                    new ButtonBuilder()
+                        .setLabel('Join Server')
+                        .setCustomId('joinserver')
+                        .setStyle(ButtonStyle.Primary)
+                );
 
                 return interaction.reply({
                     embeds: [
@@ -101,17 +106,21 @@ module.exports = async (client, interaction) => {
 
         // Check bot owner permissions
         if (cmdObj.botowneronly && !(await checkAccess())) {
-            const button1 = new ButtonBuilder()
-                .setLabel('Buy license')
-                .setStyle(ButtonStyle.Link)
-                .setURL(config.shoplink);
-
-            const button2 = new ButtonBuilder()
-                .setLabel('Join Server')
-                .setCustomId('joinserver')
-                .setStyle(ButtonStyle.Primary);
-
-            const row = new ActionRowBuilder().addComponents(button1, button2);
+            const row = new ActionRowBuilder();
+            if (isValidHttpUrl(config.shoplink)) {
+                row.addComponents(
+                    new ButtonBuilder()
+                        .setLabel('Buy license')
+                        .setStyle(ButtonStyle.Link)
+                        .setURL(config.shoplink)
+                );
+            }
+            row.addComponents(
+                new ButtonBuilder()
+                    .setLabel('Join Server')
+                    .setCustomId('joinserver')
+                    .setStyle(ButtonStyle.Primary)
+            );
 
             return interaction.reply({
                 embeds: [
@@ -144,17 +153,21 @@ module.exports = async (client, interaction) => {
                     .setColor('#d22b2b')
                     .setDescription(`### You do not have an active license\n\nIf you wish to purchase a subscription, you can purchase a 30d key from [here](${shoplink}) and use \`/redeem\` to redeem it.`);
 
-                const button1 = new ButtonBuilder()
-                    .setLabel('Buy license')
-                    .setStyle(ButtonStyle.Link)
-                    .setURL(shoplink);
-  
-                const button2 = new ButtonBuilder()
-                    .setLabel('Join Server')
-                    .setCustomId('joinserver')
-                    .setStyle(ButtonStyle.Primary);
-  
-                const row = new ActionRowBuilder().addComponents(button1, button2);
+                const row = new ActionRowBuilder();
+                if (isValidHttpUrl(shoplink)) {
+                    row.addComponents(
+                        new ButtonBuilder()
+                            .setLabel('Buy license')
+                            .setStyle(ButtonStyle.Link)
+                            .setURL(shoplink)
+                    );
+                }
+                row.addComponents(
+                    new ButtonBuilder()
+                        .setLabel('Join Server')
+                        .setCustomId('joinserver')
+                        .setStyle(ButtonStyle.Primary)
+                );
 
                 return interaction.reply({
                     embeds: [embed],

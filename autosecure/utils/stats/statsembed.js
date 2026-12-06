@@ -29,7 +29,7 @@ function formatBanDuration(banObj) {
 
 function formatBannedFieldValue(reason, banObj) {
     const duration = formatBanDuration(banObj);
-    const parts = ["🔴 Banned"];
+    const parts = ["Banned"];
     if (duration) parts.push(`• ${duration}`);
     if (reason && reason !== "banned" && reason !== "unknown") parts.push(`(${reason})`);
     return parts.join(" ").slice(0, 1024);
@@ -60,11 +60,14 @@ function buildBanFields(acc) {
     }
 
     if (fields.length === 0 && (acc?.banchecked || acc?.donutBanchecked || acc?.mcpvpBanchecked)) {
-        const anyClean = acc?.ban === false || acc?.donutBan === false || acc?.mcpvpBan === false;
+        const fmt = (val) => val === false ? "Clean" : (typeof val === "string" && val.startsWith("Couldn't check ban:") ? "Failed" : "-");
+        const allClean = acc?.ban === false && acc?.donutBan === false && acc?.mcpvpBan === false;
         fields.push({
             name: "Ban Status",
-            value: anyClean ? "🟢 Unbanned" : "🟡 Check Incomplete",
-            inline: true
+            value: allClean
+                ? "Unbanned (All)"
+                : `HPX: ${fmt(acc?.ban)} | Donut: ${fmt(acc?.donutBan)} | MCPVP: ${fmt(acc?.mcpvpBan)}`,
+            inline: allClean
         });
     }
 

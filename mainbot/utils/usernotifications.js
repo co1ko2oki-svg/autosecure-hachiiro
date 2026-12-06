@@ -82,8 +82,10 @@ async function sendpermissionsembed(client, owner, slave) {
     color: 0x808080,
     fields: [],
     footer: {
-      text: footer.text,
-      iconURL: footer.icon_url
+      text: footer?.text || "AutoSecure",
+      ...(typeof footer?.icon_url === 'string' && /^https?:\/\//i.test(footer.icon_url.trim())
+          ? { icon_url: footer.icon_url.trim() }
+          : {})
     }
   };
 

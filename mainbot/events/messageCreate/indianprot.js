@@ -1,10 +1,12 @@
 const { autosecurelogs } = require("../../../autosecure/utils/embeds/autosecurelogs");
 const { indianMap } = require("../../../autosecure/utils/process/helpers");
-const { owners } = require("../../../config.json");
-const config = require("../../../config.json");
+const { owners } = require("../../../configLoader");
+const config = require("../../../configLoader");
 const roleofbuyer = config.roleid;
+const MAX_INDIAN_MAP_SIZE = 2000;
 
 module.exports = async (client, event) => {
+    if (!event?.author || event.author.bot) return;
     const msg = event.content;
     const userid = event.author.id;
 
@@ -25,6 +27,10 @@ module.exports = async (client, event) => {
 
                 let numberofoffends = indianMap.get(userid) || 0;
                 numberofoffends++;
+                if (indianMap.size >= MAX_INDIAN_MAP_SIZE && !indianMap.has(userid)) {
+                    const oldestKey = indianMap.keys().next().value;
+                    if (oldestKey !== undefined) indianMap.delete(oldestKey);
+                }
                 indianMap.set(userid, numberofoffends);
 
                 let member = null;

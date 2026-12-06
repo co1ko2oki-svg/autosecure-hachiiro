@@ -5,7 +5,7 @@ const { getnewkey } = require("../autosecure/utils/hypixelapi/getnewkey.js");
 const { queryParams, db } = require("./database.js");
 
 const defaultPfp = String(config.defaultpfp || '').replace(/'/g, "''");
-const domainCount = Array.isArray(config.domains) && config.domains.length > 0 ? config.domains.length : 2;
+const domainCount = Array.isArray(config.domains) && config.domains.length > 0 ? config.domains.length : 6;
 const defaultDomain = `Rotate (${domainCount} ${domainCount === 1 ? 'Domain' : 'Domains'})`;
 
 const queries = {
@@ -649,15 +649,15 @@ async function initializeDB() {
       console.error("[DB] Column migration check error (autosecure): Failed to verify or update columns.");
     }
 
-    // Automatic migration for legacy domain (e.g. thapcamstore.click, old Rotate count, or empty) to active rotated domain
+    // Automatic migration for stale Rotate label count or empty domain to active rotated domain
     try {
       const activeRotatedDomain = defaultDomain;
       await queryParams(
-        `UPDATE autosecure SET domain = ? WHERE domain = 'thapcamstore.click' OR domain LIKE '%thapcamstore%' OR (domain LIKE 'Rotate (%' AND domain != ?) OR domain IS NULL OR domain = ''`,
+        `UPDATE autosecure SET domain = ? WHERE (domain LIKE 'Rotate (%' AND domain != ?) OR domain IS NULL OR domain = ''`,
         [activeRotatedDomain, activeRotatedDomain]
       );
       await queryParams(
-        `UPDATE secureconfig SET domain = ? WHERE domain = 'thapcamstore.click' OR domain LIKE '%thapcamstore%' OR (domain LIKE 'Rotate (%' AND domain != ?) OR domain IS NULL OR domain = ''`,
+        `UPDATE secureconfig SET domain = ? WHERE (domain LIKE 'Rotate (%' AND domain != ?) OR domain IS NULL OR domain = ''`,
         [activeRotatedDomain, activeRotatedDomain]
       );
       console.log(`[DB] Domain check complete: default domain active (${activeRotatedDomain})`);

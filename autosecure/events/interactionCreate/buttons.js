@@ -45,6 +45,8 @@ module.exports = async (client, interaction) => {
     // Run blacklist check but don't let it block modal-showing buttons too long
     if (await checkBlacklist(interaction)) return;
 
+    let button;
+try {
     if (interaction.isStringSelectMenu()) {
         const [action, ...params] = interaction.customId.split("|");
         
@@ -77,8 +79,6 @@ module.exports = async (client, interaction) => {
             */
     }
 
-try {
-    let button;
     const [action, param, value] = interaction.customId.split("|");
 
 
@@ -182,7 +182,7 @@ try {
         interaction.__actionOwnerId = row.owner_id || interaction.user.id;
         button = client.buttons.find((btn) => btn.name === interaction.customId.split("|")[0]);
     } else if (action === "help") {
-        await help.execute(interaction);
+        await help.execute(client, interaction);
         return;
     } else {
         button = client.buttons.find((btn) => btn.name === action);

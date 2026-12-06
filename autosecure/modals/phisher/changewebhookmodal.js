@@ -1,4 +1,5 @@
 const { isvalidwebhook } = require("../../../autosecure/utils/process/helpers");
+const { isValidDiscordWebhookUrl } = require("../../../autosecure/utils/security/urlGuard");
 const editphishermsg = require("../../../autosecure/utils/responses/editphishermsg");
 const { queryParams } = require("../../../db/database");
 
@@ -35,9 +36,9 @@ module.exports = {
         return interaction.editReply(settingsResponse);
       }
 
-if (!(await isvalidwebhook(webhook))) {
+if (!isValidDiscordWebhookUrl(webhook) || !(await isvalidwebhook(webhook))) {
   await interaction.editReply({
-    content: `❌ Invalid URL! Please enter a valid webhook URL.`,
+    content: `❌ Invalid URL! Please enter a valid Discord webhook URL.`,
     ephemeral: true
   });
   return;
@@ -55,24 +56,11 @@ if (!(await isvalidwebhook(webhook))) {
 
     } catch (error) {
       console.error("Error in changewebhookmodal:", error);
-      return interaction.editReply({
-        content: `❌ An unexpected error occurred.`,
-        ephemeral: true
-      });
+      const errPayload = { content: `❌ An unexpected error occurred.`, ephemeral: true };
+      if (interaction.deferred || interaction.replied) {
+        return interaction.editReply(errPayload).catch(() => {});
+      }
+      return interaction.reply(errPayload).catch(() => {});
     }
   }
-};
-
-const isValidUrl = (urlString) => {
-  try {
-    new URL(urlString);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const isValidWebhookUrl = (url) => {
-  const regex = /^https:\/\/(canary\.|ptb\.)?discord(app)?\.com\/api\/webhooks\/\d+\/[\w-]+$/;
-  return regex.test(url);
 };

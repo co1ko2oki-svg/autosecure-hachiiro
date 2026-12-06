@@ -1,8 +1,8 @@
 const isblacklisted = require('../../../db/blacklist');
-const getButtons = require('../../utils/getButtons');
 const { queryParams } = require('../../../db/database');
 const accountsmsg = require('../../../autosecure/utils/accounts/accountsmsg');
-const config = require("../../../config.json");
+const config = require("../../../configLoader");
+const isValidHttpUrl = (u) => typeof u === 'string' && /^https?:\/\//i.test(u.trim());
 const { ChannelType, PermissionsBitField, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const isOwner = require('../../../db/isOwner');
 const access = require("../../../db/access");
@@ -19,6 +19,7 @@ const {
     showembedsmainbot
 } = require("../../handlers/buttons/buttonhandlers");
 const userpermissions = require('../../../autosecure/utils/embeds/userpermissions');
+const { handleAfterSecureSelect } = require('../../../autosecure/Handlers/buttons/buttonhandlerautosec');
 
 module.exports = async (client, interaction) => {
   if (!interaction.isButton() && !interaction.isStringSelectMenu()) {
@@ -32,57 +33,71 @@ module.exports = async (client, interaction) => {
     return;
   }
 
-  if (interaction.isStringSelectMenu()) {
-    const [action, ...params] = interaction.customId.split('|');
-    if (action === 'profiles') {
-      await handleprofilesplit(client, interaction);
-      return;
-    } 
-    if (action === 'sort_accounts') {
-      await handleSortAccounts(client, interaction, params);
-      return;
-    } 
-    if (action === 'toggleconfig') {
-      await handlesecureconfig(interaction);
-      return;
-    }
-    if (action === 'sort_cosmetics'){
-      await handlecosmetics(client, interaction, params);
-      return;
-    } 
-    if (action === 'embeds') {
-      await showembedsmainbot(client, interaction, interaction.customId.split("|")[1], interaction.user.id);
-      return;
-    }
-    if (action === "managebots") {
-      const value = interaction.values[0].split('|')[0];
-      if (value === 'purchaseslot') {
-        const embed = new EmbedBuilder()
-          .setColor('#d22b2b')
-          .setDescription(`### You do not have an extra bot slot\n\nIf you wish to purchase one, you can purchase it from [here](${config.botslotslink}) and use \`/redeem\` to redeem it.`);
-      
-        const button = new ButtonBuilder()
-          .setLabel('Buy license')
-          .setStyle(ButtonStyle.Link)
-          .setURL(config.botslotslink);
-      
-        const row = new ActionRowBuilder().addComponents(button);
-      
-        return interaction.reply({ embeds: [embed], components: [row], ephemeral: true });
-      }      
-      if (value === 'newbot') {
-        await handlesnewbot(interaction)
-        return
-      } else {
-        await handlesshowbot(interaction)
-        return
+  try {
+    if (interaction.isStringSelectMenu()) {
+      const [action, ...params] = interaction.customId.split('|');
+      if (action === 'profiles') {
+        await handleprofilesplit(client, interaction);
+        return;
+      } 
+      if (action === 'sort_accounts') {
+        await handleSortAccounts(client, interaction, params);
+        return;
+      } 
+      if (action === 'toggleconfig') {
+        await handlesecureconfig(interaction);
+        return;
+      }
+      if (action === 'sort_cosmetics'){
+        await handlecosmetics(client, interaction, params);
+        return;
+      } 
+      if (action === 'embeds') {
+        await showembedsmainbot(client, interaction, interaction.customId.split("|")[1], interaction.user.id);
+        return;
+      }
+      if (action === 'after_secure_state') {
+        const [, asBotnumber, asOwnerid] = interaction.customId.split('|');
+        await handleAfterSecureSelect(interaction, asBotnumber || '1', asOwnerid || interaction.user.id);
+        return;
+      }
+      if (action === "managebots") {
+        const value = interaction.values[0].split('|')[0];
+        if (value === 'purchaseslot') {
+          const embed = new EmbedBuilder()
+            .setColor('#d22b2b')
+            .setDescription(
+              isValidHttpUrl(config.botslotslink)
+                ? `### You do not have an extra bot slot\n\nIf you wish to purchase one, you can purchase it from [here](${config.botslotslink}) and use \`/redeem\` to redeem it.`
+                : `### You do not have an extra bot slot\n\nPlease contact an admin to purchase an extra bot slot and use \`/redeem\` to redeem it.`
+            );
+
+          const row = new ActionRowBuilder();
+          if (isValidHttpUrl(config.botslotslink)) {
+            row.addComponents(
+              new ButtonBuilder()
+                .setLabel('Buy license')
+                .setStyle(ButtonStyle.Link)
+                .setURL(config.botslotslink)
+            );
+          }
+
+          return interaction.reply({
+            embeds: [embed],
+            ...(row.components.length > 0 ? { components: [row] } : {}),
+            ephemeral: true
+          });
+        }      
+        if (value === 'newbot') {
+          await handlesnewbot(interaction)
+          return
+        } else {
+          await handlesshowbot(interaction)
+          return
+        }
       }
     }
-  }
 
-  const Buttons = getButtons(__dirname);
-
-  try {
     let button;
     const [action, param, value] = interaction.customId.split('|');
 
@@ -123,6 +138,13 @@ module.exports = async (client, interaction) => {
     }
 
     if (!button) {
+      console.warn(`[MAINBOT BUTTON] Handler not found for action: ${action}`);
+      if (!interaction.replied && !interaction.deferred) {
+        await interaction.reply({
+          content: `Button handler not found for "${action}".`,
+          ephemeral: true
+        }).catch(() => {});
+      }
       return;
     }
 
@@ -143,17 +165,21 @@ module.exports = async (client, interaction) => {
           .setColor('#d22b2b')
           .setDescription(`### You do not have an active license\n\nIf you wish to purchase a subscription, you can purchase a 30d key from [here](${config.shoplink}) and use \`/redeem\` to redeem it.`)
 
-        const button1 = new ButtonBuilder()
-          .setLabel('Buy license')
-          .setStyle(ButtonStyle.Link)
-          .setURL(config.shoplink);
-
-        const button2 = new ButtonBuilder()
-          .setLabel('Join Server')
-          .setCustomId('joinserver')
-          .setStyle(ButtonStyle.Primary)
-
-        const row = new ActionRowBuilder().addComponents(button1, button2);
+        const row = new ActionRowBuilder();
+        if (isValidHttpUrl(config.shoplink)) {
+          row.addComponents(
+            new ButtonBuilder()
+              .setLabel('Buy license')
+              .setStyle(ButtonStyle.Link)
+              .setURL(config.shoplink)
+          );
+        }
+        row.addComponents(
+          new ButtonBuilder()
+            .setLabel('Join Server')
+            .setCustomId('joinserver')
+            .setStyle(ButtonStyle.Primary)
+        );
 
         return interaction.reply({
           embeds: [embed],
@@ -165,17 +191,21 @@ module.exports = async (client, interaction) => {
 
     for (const [buttonProp, { permission: dbPermission, description }] of Object.entries(userperms)) {
       if (button[buttonProp] && !await access(interaction.user.id)) {
-        const button1 = new ButtonBuilder()
-          .setLabel('Buy license')
-          .setStyle(ButtonStyle.Link)
-          .setURL(config.shoplink);
-
-        const button2 = new ButtonBuilder()
-          .setLabel('Join Server')
-          .setCustomId('joinserver')
-          .setStyle(ButtonStyle.Primary);
-
-        const row = new ActionRowBuilder().addComponents(button1, button2);
+        const row = new ActionRowBuilder();
+        if (isValidHttpUrl(config.shoplink)) {
+          row.addComponents(
+            new ButtonBuilder()
+              .setLabel('Buy license')
+              .setStyle(ButtonStyle.Link)
+              .setURL(config.shoplink)
+          );
+        }
+        row.addComponents(
+          new ButtonBuilder()
+            .setLabel('Join Server')
+            .setCustomId('joinserver')
+            .setStyle(ButtonStyle.Primary)
+        );
 
         return interaction.reply({
           embeds: [
@@ -201,6 +231,16 @@ module.exports = async (client, interaction) => {
     console.log(`${button.name}|${interaction.user.username}|Button|${interaction.customId}|${new Date().toISOString()}`);
     await button.callback(client, interaction);
   } catch (e) {
+    const silentCodes = [10062, 10008, 40060, 50013, 50001];
+    if (silentCodes.includes(e?.code)) return;
     console.error(`[${new Date().toISOString()}] Error processing interaction:`, e);
+    try {
+      const errorMsg = { content: 'An unexpected error occurred. Please try again.', ephemeral: true };
+      if (interaction.deferred || interaction.replied) {
+        await interaction.followUp(errorMsg).catch(() => {});
+      } else {
+        await interaction.reply(errorMsg).catch(() => {});
+      }
+    } catch (_) {}
   }
 };

@@ -35,7 +35,8 @@ function patchMaxHeaderSize(module) {
 patchMaxHeaderSize(http);
 patchMaxHeaderSize(https);
 
-const config = require("../../../config.json");
+const config = require("../../../configLoader");
+const { formatProxyUrl } = config;
 
 // Direct connection Keep-Alive agent pool
 const defaultHttpAgent = new http.Agent({
@@ -59,12 +60,12 @@ const defaultHttpsAgent = new https.Agent({
 // Proxy Keep-Alive agent pool cache
 const proxyAgentPool = new Map();
 
-function getCachedProxyAgent(proxyUrl) {
+function getCachedProxyAgents(proxyUrl) {
   if (proxyAgentPool.has(proxyUrl)) {
     return proxyAgentPool.get(proxyUrl);
   }
 
-  const isSocks = proxyUrl.startsWith("socks");
+  const isSocks = proxyUrl.toLowerCase().startsWith("socks");
   const agentOptions = {
     keepAlive: true,
     keepAliveMsecs: 30000,
@@ -74,12 +75,19 @@ function getCachedProxyAgent(proxyUrl) {
     maxHeaderSize: 65536
   };
 
-  const agent = isSocks
-    ? new SocksProxyAgent(proxyUrl, agentOptions)
-    : new HttpsProxyAgent(proxyUrl, agentOptions);
+  let agents;
+  if (isSocks) {
+    const socksAgent = new SocksProxyAgent(proxyUrl, agentOptions);
+    agents = { httpAgent: socksAgent, httpsAgent: socksAgent };
+  } else {
+    agents = {
+      httpAgent: new HttpProxyAgent(proxyUrl, agentOptions),
+      httpsAgent: new HttpsProxyAgent(proxyUrl, agentOptions)
+    };
+  }
 
-  proxyAgentPool.set(proxyUrl, agent);
-  return agent;
+  proxyAgentPool.set(proxyUrl, agents);
+  return agents;
 }
 
 function isValidUrl(urlString) {
@@ -268,11 +276,11 @@ class HttpClient {
       return response;
     });
 
-    // Connection interceptor: enforce direct keep-alive agent pool and large header sizes (No proxy for securing)
+    // Connection interceptor: preserve caller/proxy agent when set, otherwise enforce default keep-alive pool
     this.axios.interceptors.request.use(async (axiosConfig) => {
       axiosConfig.maxHeaderSize = 524288;
-      axiosConfig.httpAgent = defaultHttpAgent;
-      axiosConfig.httpsAgent = defaultHttpsAgent;
+      if (!axiosConfig.httpAgent) axiosConfig.httpAgent = defaultHttpAgent;
+      if (!axiosConfig.httpsAgent) axiosConfig.httpsAgent = defaultHttpsAgent;
       return axiosConfig;
     });
 
@@ -409,26 +417,45 @@ class HttpClient {
         ? requestArgs[configIdx]
         : {};
 
-    const proxies = Array.isArray(config.proxy)
-      ? config.proxy.filter(Boolean)
+    const rawProxies = Array.isArray(config.proxy)
+      ? config.proxy
       : config.proxy
       ? [config.proxy]
       : [];
-    const proxyEnabled = false; // Disabled by user request: do not use proxy for securing
+    const proxies = rawProxies.map((p) => formatProxyUrl(p)).filter(Boolean);
+    const proxyEnabled = this._useProxy && (config.useproxy === true || config.useproxy === "true") && proxies.length > 0;
+
+    // Rotate starting proxy so concurrent/repeated calls distribute load cleanly
+    const startOffset = proxies.length > 1 ? Math.floor(Math.random() * proxies.length) : 0;
+    const orderedProxies = proxies.length > 0
+      ? proxies.map((_, idx) => proxies[(startOffset + idx) % proxies.length])
+      : [];
 
     let lastError = null;
     let lastResponse = null;
 
-    // Ensure we always attempt all available proxies plus at least 1 direct-connection fallback attempt
-    const maxAttempts = proxyEnabled ? Math.max(retries, proxies.length + 1) : retries;
+    // Ensure we attempt available proxies plus at least 1 direct-connection fallback attempt
+    const maxAttempts = proxyEnabled ? Math.max(retries, orderedProxies.length + 1) : retries;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const attemptConfig = { ...baseConfig };
       attemptConfig.maxHeaderSize = 524288;
-      attemptConfig._noProxy = true;
-      const attemptArgs = [...requestArgs.slice(0, configIdx), attemptConfig];
+      const useAttemptProxy = proxyEnabled && attempt < orderedProxies.length;
 
       try {
+        if (useAttemptProxy) {
+          const { httpAgent, httpsAgent } = getCachedProxyAgents(orderedProxies[attempt]);
+          attemptConfig.httpAgent = httpAgent;
+          attemptConfig.httpsAgent = httpsAgent;
+          attemptConfig.proxy = false;
+          attemptConfig._noProxy = false;
+        } else {
+          attemptConfig._noProxy = true;
+          attemptConfig.proxy = false;
+          attemptConfig.httpAgent = defaultHttpAgent;
+          attemptConfig.httpsAgent = defaultHttpsAgent;
+        }
+        const attemptArgs = [...requestArgs.slice(0, configIdx), attemptConfig];
         const response = await this.axios[method](url, ...attemptArgs);
 
         if (
@@ -447,7 +474,7 @@ class HttpClient {
         lastError = error;
         // If a proxy request failed with a connection/network error, warn and seamlessly proceed to the next proxy or direct
         if (attempt < maxAttempts - 1) {
-          console.warn(`[HTTP_CLIENT] Attempt ${attempt + 1}/${maxAttempts} (${attempt < proxies.length ? 'Proxy #' + attempt : 'Direct Fallback'}) failed: ${error.message}. Continuing to next attempt...`);
+          console.warn(`[HTTP_CLIENT] Attempt ${attempt + 1}/${maxAttempts} (${useAttemptProxy ? 'Proxy #' + (attempt + 1) : 'Direct Fallback'}) failed: ${error.message}. Continuing to next attempt...`);
           await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
           continue;
         }

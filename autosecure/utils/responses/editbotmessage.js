@@ -90,7 +90,7 @@ const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
         .setLabel('Download Config')
         .setStyle(ButtonStyle.Secondary)
-        .setCustomId(`downloadconfig|${ownerid}|${botnumber}`)
+        .setCustomId(`botsconfig|${botnumber}|${ownerid}`)
 );
 
 const row2 = new ActionRowBuilder().addComponents(

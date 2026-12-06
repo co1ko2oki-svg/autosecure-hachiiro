@@ -5,26 +5,23 @@ const { HttpsProxyAgent } = require('https-proxy-agent');
 
 
 module.exports = async function checklocked(email) {
-  const config = require('../../../config.json');
+  const config = require('../../../configLoader');
 
   async function makeRequestWithProxy(retries = 3) {
-    const proxies = Array.isArray(config.proxy) ? config.proxy : [config.proxy];
+    const rawProxies = Array.isArray(config.proxy) ? config.proxy : [config.proxy];
+    const proxies = rawProxies.map(p => config.formatProxyUrl(p)).filter(Boolean);
     let lastError = null;
 
     for (let attempt = 0; attempt < retries; attempt++) {
       let proxyAgent = null;
-      
-      // Disabled by user request: do not use proxy for securing
-      if (false) {
-        if (proxies.length > 0 && proxies[0]) {
-          const proxy = proxies[Math.floor(Math.random() * proxies.length)];
-          const [PROXY_HOST, PROXY_PORT, PROXY_USER, PROXY_PASS] = proxy.split(':');
-          const auth = PROXY_USER && PROXY_PASS ? `${encodeURIComponent(PROXY_USER)}:${encodeURIComponent(PROXY_PASS)}@` : '';
-          const proxyUrlStr = `${auth}${PROXY_HOST}:${PROXY_PORT}`;
-          const proxyUrl = proxyUrlStr.startsWith('http') || proxyUrlStr.startsWith('socks') ? proxyUrlStr : `http://${proxyUrlStr}`;
-          proxyAgent = proxyUrl.startsWith('socks') ? new SocksProxyAgent(proxyUrl) : new HttpsProxyAgent(proxyUrl);
-          console.log(`🔍 Checking account lock status using proxy: ${PROXY_HOST}:${PROXY_PORT}`);
-        }
+
+      if ((config.useproxy === true || config.useproxy === "true") && proxies.length > 0) {
+        const proxyUrl = proxies[Math.floor(Math.random() * proxies.length)];
+        proxyAgent = proxyUrl.startsWith('socks') ? new SocksProxyAgent(proxyUrl) : new HttpsProxyAgent(proxyUrl);
+        try {
+          const parsed = new URL(proxyUrl);
+          console.log(`🔍 Checking account lock status using proxy: ${parsed.hostname}:${parsed.port}`);
+        } catch {}
       }
 
       try {
@@ -43,6 +40,7 @@ module.exports = async function checklocked(email) {
 
         if (proxyAgent) {
           requestConfig.httpsAgent = proxyAgent;
+          requestConfig.proxy = false;
         }
 
         const res = await axios.post(

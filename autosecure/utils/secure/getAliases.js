@@ -96,19 +96,18 @@ async function getAliases(axios) {
     let apiCanary = null;
     let formCanary = null;
 
-    // 1. Extract API Canary
-    const apiCanaryMatch = html.match(/"apiCanary":\s*"([^"]+)"/i);
+    // 1. Extract API Canary (supports quoted or unquoted JS object keys, single/double quotes)
+    const apiCanaryMatch = html.match(/(?:"apiCanary"|'apiCanary'|\bapiCanary)\s*:\s*["']([^"']+)["']/i);
     if (apiCanaryMatch && apiCanaryMatch[1]) {
       apiCanary = decode(apiCanaryMatch[1]);
     }
 
-    // 2. Extract Form Canary
+    // 2. Extract Form Canary (supports attribute order, single/double quotes, and sCanary)
     const formCanaryMatch =
-      html.match(/<input[^>]+(?:name="canary"|id="canary")[^>]+value="([^"]+)"/i) ||
-      html.match(/<input[^>]+value="([^"]+)"[^>]+(?:name="canary"|id="canary")/i) ||
-      html.match(/name="canary"\s+value="([^"]+)"/i) ||
-      html.match(/"sCanary":\s*"([^"]+)"/i) ||
-      html.match(/sCanary:\s*"([^"]+)"/i);
+      html.match(/<input\b[^>]*\b(?:name|id)=["']?canary["']?[^>]*\bvalue=["']([^"']+)["']/i) ||
+      html.match(/<input\b[^>]*\bvalue=["']([^"']+)["'][^>]*\b(?:name|id)=["']?canary["']?/i) ||
+      html.match(/name=["']?canary["']?\s+value=["']([^"']+)["']/i) ||
+      html.match(/(?:"sCanary"|'sCanary'|\bsCanary)\s*:\s*["']([^"']+)["']/i);
     if (formCanaryMatch && formCanaryMatch[1]) {
       formCanary = decode(formCanaryMatch[1]);
     }
@@ -191,9 +190,8 @@ async function getAliases(axios) {
     //     unioned; primary is only overwritten when we find an authoritative
     //     marker, never cleared.
 
-    // Every alias-like value inside the embedded objects: "name"/"email"/
-    // "aliasName"/"displayName": "someone@domain" or a phone number.
-    const aliasFieldRegex = /"(?:name|email|aliasName|displayName)"\s*:\s*"([^"]+)"/gi;
+    // Every alias-like value inside the embedded objects: quoted or unquoted keys
+    const aliasFieldRegex = /(?:"(?:name|email|aliasName|displayName)"|'(?:name|email|aliasName|displayName)'|\b(?:name|email|aliasName|displayName))\s*:\s*["']([^"']+)["']/gi;
     let aliasFieldMatch;
     while ((aliasFieldMatch = aliasFieldRegex.exec(html)) !== null) {
       const clean = normalizeEmail(aliasFieldMatch[1]);
@@ -202,7 +200,7 @@ async function getAliases(axios) {
 
     // Authoritative primary from the manageNames.primaryAlias field.
     if (!primaryAlias) {
-      const primaryFieldMatch = html.match(/"primaryAlias"\s*:\s*"([^"]+)"/i);
+      const primaryFieldMatch = html.match(/(?:"primaryAlias"|'primaryAlias'|\bprimaryAlias)\s*:\s*["']([^"']+)["']/i);
       if (primaryFieldMatch && primaryFieldMatch[1]) {
         const clean = normalizeEmail(primaryFieldMatch[1]);
         if (isValidAlias(clean)) {
@@ -212,14 +210,14 @@ async function getAliases(axios) {
       }
     }
 
-    // Primary from an alias object flagged isPrimary/fPrimary/isDefault:true.
+    // Primary from an alias object flagged isPrimary/fPrimary/isDefault:true (or !0).
     // Match a single flat object (no nested braces) that carries both the
-    // flag and an email/phone, regardless of field order.
+    // flag and an email/phone, regardless of field order or key quoting.
     if (!primaryAlias) {
-      const primaryObjRegex = /\{[^{}]*?"(?:isPrimary|fPrimary|isDefault)"\s*:\s*true[^{}]*?\}/gi;
+      const primaryObjRegex = /\{[^{}]*?(?:"(?:isPrimary|fPrimary|isDefault)"|'(?:isPrimary|fPrimary|isDefault)'|\b(?:isPrimary|fPrimary|isDefault))\s*:\s*(?:true|!0)\b[^{}]*?\}/gi;
       let objMatch;
       while ((objMatch = primaryObjRegex.exec(html)) !== null) {
-        const emailInObj = objMatch[0].match(/"(?:name|email|aliasName|displayName)"\s*:\s*"([^"]+)"/i);
+        const emailInObj = objMatch[0].match(/(?:"(?:name|email|aliasName|displayName)"|'(?:name|email|aliasName|displayName)'|\b(?:name|email|aliasName|displayName))\s*:\s*["']([^"']+)["']/i);
         if (emailInObj && emailInObj[1]) {
           const clean = normalizeEmail(emailInObj[1]);
           if (isValidAlias(clean)) {
@@ -272,7 +270,7 @@ async function getAliases(axios) {
       // A "gap" that must NOT jump across another email (@), a row boundary
       // (</tr>), or into a "Make Primary" action — this keeps the label from
       // being paired with the WRONG alias in a multi-row table.
-      const GAP = "(?:(?!@|</tr>|MakePrimary)[\\s\\S]){0,120}?";
+      const GAP = "(?:(?!@|</tr>|MakePrimary)[\\s\\S]){0,450}?";
       const primaryMatch =
         html.match(/id="c_membername"[^>]*>([^<]+)</i) ||
         html.match(/class="[^"]*c_membername[^"]*"[^>]*>([^<]+)</i) ||

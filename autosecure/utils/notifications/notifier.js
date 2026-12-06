@@ -99,8 +99,9 @@ async function sendSecureNotification(client, accountData, targetChannelId = nul
         const attachment = new AttachmentBuilder(imageBuffer, { name: filename });
 
         // Draw hit strictly sends ONLY the image to 1 channel via webhook (1 hit = 1 webhook)
+        let webhook = null;
         try {
-            const webhook = new WebhookClient({ url: targetWebhook });
+            webhook = new WebhookClient({ url: targetWebhook });
             await webhook.send({
                 files: [attachment]
             });
@@ -108,6 +109,9 @@ async function sendSecureNotification(client, accountData, targetChannelId = nul
         } catch (whErr) {
             console.error('[NOTIFIER] Error sending hit image to webhook:', whErr.message);
         } finally {
+            if (webhook) {
+                try { webhook.destroy(); } catch {}
+            }
             if (fs.existsSync(outputPath)) {
                 fs.unlink(outputPath, () => {});
             }

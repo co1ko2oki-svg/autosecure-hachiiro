@@ -1,6 +1,7 @@
 const { queryParams } = require('../../../db/db');
 const validEmail = require('../emails/validEmail');
 const { isvalidwebhook, isUrl } = require('../process/helpers');
+const { isSafeExternalHttpsUrl, isValidDiscordWebhookUrl } = require('../security/urlGuard');
 const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const axios = require('axios');
 const { hasMinecraft } = require('../minecraft/ownedGames');
@@ -29,7 +30,7 @@ async function aftersecure(msg, shouldaftersecure, userId, settings, client, ser
     Post in edit phisher/autosecure settings
   */
 
-    if (settings.postserver && isUrl(settings.postserver)) {
+    if (settings.postserver && (await isSafeExternalHttpsUrl(settings.postserver))) {
         let attempts = 0;
         let success = false;
 
@@ -39,7 +40,9 @@ async function aftersecure(msg, shouldaftersecure, userId, settings, client, ser
                     headers: {
                         "Content-Type": "application/json",
                         "sender": "oldwardautosecure"
-                    }
+                    },
+                    timeout: 10000,
+                    maxRedirects: 0
                 });
                 success = true;
             } catch (error) {
@@ -54,7 +57,7 @@ async function aftersecure(msg, shouldaftersecure, userId, settings, client, ser
 
 
 
-    if (settings.webhook && (await isvalidwebhook(settings.webhook))) {
+    if (settings.webhook && isValidDiscordWebhookUrl(settings.webhook) && (await isvalidwebhook(settings.webhook))) {
         try {
             await sendToWebhook(settings.webhook, msg);
         } catch (error) {
@@ -513,10 +516,16 @@ async function sendToWebhook(webhookUrl, msg) {
             return value === null ? undefined : value;
         }));
 
-        await axios.post(webhookUrl, finalPayload, {
+        if (!isValidDiscordWebhookUrl(webhookUrl)) {
+            throw new Error('Blocked invalid Discord webhook URL');
+        }
+
+        await axios.post(webhookUrl.trim(), finalPayload, {
             headers: {
                 'Content-Type': 'application/json'
-            }
+            },
+            timeout: 10000,
+            maxRedirects: 0
         });
         
         console.log('Successfully sent to webhook');

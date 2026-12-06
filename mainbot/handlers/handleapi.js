@@ -74,6 +74,7 @@ setInterval(() => {
 let serverInstance = null;
 
 const server = http.createServer(async (req, res) => {
+  try {
     const clientIp = getClientIp(req);
 
     // 1. Instant drop for banned IPs
@@ -163,12 +164,30 @@ const server = http.createServer(async (req, res) => {
 
         req.on('end', async () => {
             if (isAborted) return;
-            await handleAppealPost(res, body);
+            try {
+                await handleAppealPost(res, body);
+            } catch (err) {
+                console.error('[API /handleappealresult] Error:', err);
+                if (!res.headersSent) {
+                    res.statusCode = 500;
+                    res.setHeader('Content-Type', 'application/json');
+                    res.end(JSON.stringify({ error: 'Internal server error' }));
+                }
+            }
         });
 
     } else if (pathname === '/submitkey') {
         console.log(`[API] Received submitkey from ${clientIp}`);
-        await handleSubmitKey(res, headers);
+        try {
+            await handleSubmitKey(res, headers);
+        } catch (err) {
+            console.error('[API /submitkey] Error:', err);
+            if (!res.headersSent) {
+                res.statusCode = 500;
+                res.setHeader('Content-Type', 'application/json');
+                res.end(JSON.stringify({ error: 'Internal server error' }));
+            }
+        }
 
     } else if (pathname === '/transferlicense') {
         if (req.method !== 'POST') {
@@ -274,6 +293,14 @@ const server = http.createServer(async (req, res) => {
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({ error: "Endpoint not found" }));
     }
+  } catch (err) {
+    console.error('[API SERVER ERROR]:', err);
+    if (!res.headersSent) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ error: "Internal server error" }));
+    }
+  }
 });
 
 async function startserver() {
@@ -285,28 +312,33 @@ async function startserver() {
         return;
     }
     
-    const PORT = config.apiPort || 8080;
+    const PORT = Number(config.apiPort) || 8080;
     const HOST = process.env.API_HOST || config.apiHost || '0.0.0.0';
+    let currentPort = PORT;
+    let retries = 0;
+    const MAX_PORT_RETRIES = 5;
     
     server.requestTimeout = 30000;
     server.headersTimeout = 15000;
     server.keepAliveTimeout = 15000;
 
     server.on('error', (err) => {
-        if (err.code === 'EADDRINUSE') {
-            console.log(`Port ${PORT} is already in use. Trying next port...`);
-            const nextPort = PORT + 1;
-            server.listen(nextPort, HOST, () => {
-                console.log(`API server listening on ${HOST}:${nextPort}`);
+        if (err.code === 'EADDRINUSE' && retries < MAX_PORT_RETRIES) {
+            retries += 1;
+            currentPort += 1;
+            console.log(`Port ${currentPort - 1} is already in use. Trying port ${currentPort} (attempt ${retries}/${MAX_PORT_RETRIES})...`);
+            server.listen(currentPort, HOST, () => {
+                console.log(`API server listening on ${HOST}:${currentPort}`);
                 serverInstance = server;
+                registerServer(server);
             });
         } else {
             console.error('Server error:', err);
         }
     });
     
-    server.listen(PORT, HOST, () => {
-        console.log(`API server listening on ${HOST}:${PORT}`);
+    server.listen(currentPort, HOST, () => {
+        console.log(`API server listening on ${HOST}:${currentPort}`);
         serverInstance = server;
         registerServer(server);
     });

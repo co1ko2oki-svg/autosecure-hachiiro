@@ -4,7 +4,8 @@ const generate = require("../generate");
 const getembedautosec = require("../responses/getembedsautosec");
 const statsembed = require("../stats/statsembed");
 const { buildAccountNote } = require("./buildAccountNote");
-const { createOwnedAction } = require("../security/authz");
+const { createOwnedAction, isValidSnowflake } = require("../security/authz");
+const { queryParams } = require("../../../db/database");
 const checkmc = require("../../../db/checkmc");
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require("discord.js");
 
@@ -87,7 +88,10 @@ module.exports = async (acc, uid, client, interaction) => {
     let secureId = generate(32);
     let copyTextId = generate(32);
 
-    let cleanedkey = acc.secretkey && acc.secretkey !== "Disabled" ? acc.secretkey.replace(/\s+/g, "") : "Disabled";
+    const rawSecret = String(acc.secretkey || "").trim();
+    const cleanedkey = !rawSecret || rawSecret === "Disabled"
+        ? "Disabled"
+        : (/^[A-Za-z2-7\s=]{16,}$/.test(rawSecret) ? rawSecret.replace(/\s+/g, "") : rawSecret);
     let sec = acc.secEmail && acc.secEmail !== "Failed" ? acc.secEmail : "None";
 
     // Auto-trigger hit draw card notification across all secure / beam flows
@@ -110,21 +114,26 @@ module.exports = async (acc, uid, client, interaction) => {
             secretkey: cleanedkey
         });
 
+        const actionOwnerId = isValidSnowflake(String(client?.username || ""))
+            ? String(client.username).trim()
+            : String(interaction?.user?.id || "").trim();
+        const dbExec = typeof client?.queryParams === "function" ? client.queryParams : queryParams;
+
         const actionPromises = [
-            createOwnedAction(client.queryParams, {
+            createOwnedAction(dbExec, {
                 id: ssidId,
                 action: `ssid|${acc.ssid || ""}${acc.xbl ? `|${acc.xbl}` : ""}`,
-                ownerId: interaction.user.id
+                ownerId: actionOwnerId
             }),
-            createOwnedAction(client.queryParams, {
+            createOwnedAction(dbExec, {
                 id: secureId,
                 action: `securedata|${acc.recoverydata.email}|${acc.recoverydata.recovery}|${acc.recoverydata.secemail}|${acc.recoverydata.password}`,
-                ownerId: interaction.user.id
+                ownerId: actionOwnerId
             }),
-            createOwnedAction(client.queryParams, {
+            createOwnedAction(dbExec, {
                 id: copyTextId,
-                action: `copyText|${interaction.user.id}|${acc.newName || ""}|${acc.mc || ""}|${capesForDb}|${acc.recoveryCode || ""}|${acc.email || ""}|${sec}|${cleanedkey}|${acc.password || ""}|${noteText}`,
-                ownerId: interaction.user.id
+                action: `copyText|${actionOwnerId}|${acc.newName || ""}|${acc.mc || ""}|${capesForDb}|${acc.recoveryCode || ""}|${acc.email || ""}|${sec}|${cleanedkey}|${acc.password || ""}|${noteText}`,
+                ownerId: actionOwnerId
             })
         ];
 

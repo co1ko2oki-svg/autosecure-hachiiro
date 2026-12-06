@@ -67,7 +67,7 @@ setInterval(() => {
             activeSessions.delete(id);
         }
     }
-}, 10 * 60 * 1000);
+}, 10 * 60 * 1000).unref();
 
 // --- MIDDLEWARES ---
 // Enable CORS for all origins & methods
@@ -87,8 +87,8 @@ app.use((req, res, next) => {
     next();
 });
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '20kb' }));
+app.use(express.urlencoded({ extended: true, limit: '20kb' }));
 
 // Request logger
 app.use((req, res, next) => {
@@ -672,7 +672,7 @@ setInterval(async () => {
     try {
         await queryParams('DELETE FROM gift_links WHERE created_at < ?', [Date.now() - 30 * 60 * 1000]);
     } catch (e) {}
-}, 5 * 60 * 1000);
+}, 5 * 60 * 1000).unref();
 
 // Donut Gift Link Claim Routes
 app.get(['/gift/:code/claim', '/gift/:code'], async (req, res) => {

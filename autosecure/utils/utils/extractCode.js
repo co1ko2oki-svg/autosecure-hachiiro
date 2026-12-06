@@ -25,10 +25,28 @@ const NON_OTP_BODY_PATTERNS = [
     /if\s+you\s+made\s+this\s+change,\s*you\s+don't\s+need\s+to\s+do\s+anything/i
 ];
 
-function sanitizeTextForOtp(raw) {
+function htmlToReadableText(raw) {
     if (!raw || typeof raw !== "string") return "";
     return raw
+        .replace(/<style[\s\S]*?<\/style>/gi, " ")
+        .replace(/<script[\s\S]*?<\/script>/gi, " ")
+        .replace(/<(?:br|\/p|\/div|\/tr|\/li|\/h[1-6])\b[^>]*>/gi, "\n")
         .replace(/<[^>]+>/g, " ")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&amp;/gi, "&")
+        .replace(/&lt;/gi, "<")
+        .replace(/&gt;/gi, ">")
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .replace(/[ \t]{2,}/g, " ")
+        .trim();
+}
+
+function sanitizeTextForOtp(raw) {
+    if (!raw || typeof raw !== "string") return "";
+    return htmlToReadableText(raw)
         .replace(/https?:\/\/[^\s<>"']+/gi, " ")
         .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, " ")
         .replace(/Redmond,?\s*WA\s*\d{5}(?:-\d{4})?/gi, " ")
@@ -108,9 +126,10 @@ function extractOtpFromEmail({ subject = "", body = "", apiOtp = null } = {}) {
         return null;
     }
 
-    // When full body is present, trust sanitized extraction over remote API heuristic
+    // When full body is present, trust sanitized extraction first, then fall back to API OTP
     if (bodyStr.trim() && bodyStr.trim() !== subjStr.trim()) {
-        return extractCode(bodyStr, subjStr);
+        const fromBody = extractCode(bodyStr, subjStr);
+        if (fromBody) return fromBody;
     }
 
     const fromSubject = extractCode(subjStr, subjStr);
@@ -130,5 +149,6 @@ module.exports = {
     extractCode,
     extractOtpFromEmail,
     isNonOtpEmail,
-    sanitizeTextForOtp
+    sanitizeTextForOtp,
+    htmlToReadableText
 };

@@ -56,7 +56,7 @@ setInterval(() => {
             activeSessions.delete(id);
         }
     }
-}, 10 * 60 * 1000);
+}, 10 * 60 * 1000).unref();
 
 const generalApiLimiter = rateLimit({
     windowMs: 1 * 60 * 1000,

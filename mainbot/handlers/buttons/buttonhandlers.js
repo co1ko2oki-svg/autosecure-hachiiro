@@ -101,11 +101,16 @@ async function handlesecureconfig(interaction) {
     
         } catch (err) {
             console.error("Error updating features:", err);
-            await interaction.editReply({
+            const errPayload = {
                 content: `❌ Something went wrong while updating your settings.`,
                 embeds: [],
                 components: []
-            });
+            };
+            if (interaction.deferred || interaction.replied) {
+                await interaction.editReply(errPayload).catch(() => {});
+            } else {
+                await interaction.reply({ ...errPayload, ephemeral: true }).catch(() => {});
+            }
         }
     }
 
@@ -171,14 +176,20 @@ async function handleSortAccounts(client, interaction, params) {
 }
 
 async function handlesnewbot(interaction){
+    const userid = interaction.values[0].split('|')[1];
+    const botnumber = interaction.values[0].split('|')[2];
+    if (interaction.user.id !== userid && !(await isOwner(interaction.user.id))) {
+      return interaction.reply({
+        content: `Invalid permissions!`,
+        ephemeral: true,
+      });
+    }
     if (!await access(interaction.user.id)) {
       return interaction.reply({
         content: `You don't have access anymore, please purchase a new license!`,
         ephemeral: true,
         });
       }
-        const userid = interaction.values[0].split('|')[1];
-        const botnumber = interaction.values[0].split('|')[2];
         await handlenewbot(interaction, userid, botnumber);
         return;
 }
@@ -187,6 +198,12 @@ async function handlesnewbot(interaction){
 async function handlesshowbot(interaction){
     const userid = interaction.values[0].split('|')[1];
     const botnumber = interaction.values[0].split('|')[2];
+    if (interaction.user.id !== userid && !(await isOwner(interaction.user.id))) {
+      return interaction.reply({
+        content: `Invalid permissions!`,
+        ephemeral: true,
+      });
+    }
       if (!await access(interaction.user.id)) {
         return interaction.reply({
           content: `You don't have access anymore, rough!`,

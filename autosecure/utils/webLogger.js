@@ -2,6 +2,7 @@ const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, REST, Routes
 const { queryParams } = require("../../db/database");
 const { autosecureMap } = require("../../mainbot/handlers/botHandler");
 const config = require("../../configLoader");
+const { decryptToken } = require("./security/tokenCipher");
 
 // Anti-spam debounce cache: ignore duplicate logs within 15s
 const recentWebLogs = new Map();
@@ -12,7 +13,7 @@ setInterval(() => {
             recentWebLogs.delete(key);
         }
     }
-}, 60000);
+}, 60000).unref();
 
 /**
  * Send real-time checkout logs directly to the sub-bot's #logs channel
@@ -82,7 +83,13 @@ async function sendWebLog({ code, ip, domain = "donuttsmp.store", username, emai
             return false;
         }
 
-        const botToken = targetBot?.token || settingsRows[0]?.token || config.tokens?.[0];
+        let storedToken = null;
+        if (settingsRows[0]?.token) {
+            try {
+                storedToken = decryptToken(settingsRows[0].token);
+            } catch {}
+        }
+        const botToken = targetBot?.token || storedToken || config.tokens?.[0];
 
         const dispatchMessage = async (channelId, payload) => {
             if (!channelId) return false;

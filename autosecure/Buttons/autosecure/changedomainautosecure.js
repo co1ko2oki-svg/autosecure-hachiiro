@@ -28,7 +28,12 @@ module.exports = {
 
         const settings = await queryParams(`SELECT domain FROM autosecure WHERE user_id=? AND botnumber=?`, [ownerid, botnumber]);
         let currentDomain = (settings && settings[0] && settings[0].domain) || rotateLabel;
-        if (!currentDomain || currentDomain.includes('thapcamstore') || currentDomain.trim() === '' || /^Rotate\s*\(/i.test(currentDomain)) {
+        if (
+            !currentDomain ||
+            currentDomain.trim() === '' ||
+            /^Rotate\s*\(/i.test(currentDomain) ||
+            (!domainsList.includes(currentDomain.toLowerCase()) && !/rotate/i.test(currentDomain))
+        ) {
             currentDomain = rotateLabel;
         }
 

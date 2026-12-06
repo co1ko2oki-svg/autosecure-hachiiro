@@ -1,8 +1,7 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
 const generateuid = require('../../utils/generateuid');
 const mcregex = require('../../utils/utils/mcregex');
 const { queryParams } = require('../../../db/database');
-const { loadUserSecureSettings, secureViaExtractedRecovery } = require('../../utils/secure/otpRecoveryFlow');
+const { loadUserSecureSettings, sendSecureStatusNotice, secureViaExtractedRecovery } = require('../../utils/secure/otpRecoveryFlow');
 
 module.exports = {
     name: "authsecure",
@@ -27,21 +26,12 @@ module.exports = {
         await interaction.deferReply({ ephemeral: true });
 
         const uid = await generateuid();
-        const embed = {
-            title: 'Logged in — extracting recovery code, disabling 2FA & re-securing...',
-            color: 0x808080
-        };
-        const components = [
-            new ActionRowBuilder().addComponents(
-                new ButtonBuilder()
-                    .setCustomId(`status|${uid}`)
-                    .setLabel('⏳ Status')
-                    .setStyle(ButtonStyle.Primary)
-            )
-        ];
-
-        await interaction.editReply({ embeds: [embed], components });
-        await interaction.user.send({ embeds: [embed], components }).catch(() => {});
+        await sendSecureStatusNotice(
+            interaction,
+            uid,
+            'Logged in — extracting recovery code, disabling 2FA & re-securing...',
+            `UID: \`${uid}\``
+        );
 
         try {
             await secureViaExtractedRecovery({

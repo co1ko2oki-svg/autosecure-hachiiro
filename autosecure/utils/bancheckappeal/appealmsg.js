@@ -1,5 +1,5 @@
 const { EmbedBuilder } = require("discord.js")
-const config = require("../../../config.json")
+const config = require("../../../configLoader")
 const profile = require("../minecraft/profile")
 const secondvpsip = config.vpsip2;
 const axios = require('axios');
@@ -31,6 +31,20 @@ async function appealmsg(userid, ssid) {
         };
     }
 
+    const targetIp = (config.vpsip2 || '').trim();
+    if (!targetIp) {
+        return {
+            embeds: [
+                new EmbedBuilder()
+                    .setTitle("⚠️ Appeal System Unavailable")
+                    .setDescription("Appeal server (`vpsip2`) is not configured.")
+                    .setColor(0xffa502)
+                    .setTimestamp()
+            ],
+            ephemeral: true
+        };
+    }
+
     const headers = {
         key: config.authkey,
         ssid: ssid,
@@ -38,9 +52,10 @@ async function appealmsg(userid, ssid) {
         user: userid
     };
 
-    const url = `http://${config.vpsip2}:8080/createappeal`;
+    const protocol = (process.env.VPS_PROTOCOL || 'https').toLowerCase() === 'http' ? 'http' : 'https';
+    const url = `${protocol}://${targetIp}:8080/createappeal`;
 
-    let response = await axios.post(url, null, { headers: headers });
+    let response = await axios.post(url, null, { headers: headers, timeout: 10000 });
     const responseData = response?.data;
 
     if (response.status !== 200) {
