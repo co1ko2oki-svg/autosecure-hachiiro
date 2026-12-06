@@ -187,8 +187,8 @@ Ensure the following runtimes and packages are installed on your host machine:
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/co1ko2oki-svg/Hachiiro.git
-cd Hachiiro
+git clone https://github.com/co1ko2oki-svg/autosecure-hachiiro.git
+cd autosecure-hachiiro
 ```
 
 ### 2. Install Dependencies
@@ -344,7 +344,7 @@ npm run pm2:stop
 
 ## 👤 Author & Credits
 
-- **Repository**: [Hachiiro](https://github.com/co1ko2oki-svg/Hachiiro)
+- **Repository**: [autosecure-hachiiro](https://github.com/co1ko2oki-svg/autosecure-hachiiro)
 - **Author**: Ryuu ([@co1ko2oki-svg](https://github.com/co1ko2oki-svg))
 - **Development**: **Built 100% with AI** *(100% AI-assisted design, implementation, refactoring, and security hardening)*
 
